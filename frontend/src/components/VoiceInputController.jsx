@@ -192,6 +192,9 @@ export default function VoiceInputController({
   const recognitionFailedRef = useRef(false);
   const [isListening, setIsListening] = useState(false);
   const [notice, setNotice] = useState('');
+  const isSpeechSupported =
+    typeof window !== 'undefined' &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
   useEffect(() => () => {
     if (recognitionRef.current) {
@@ -224,7 +227,7 @@ export default function VoiceInputController({
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      setNotice('Voice input is not supported in this browser. Try Google Chrome.');
+      setNotice('Voice input supported in Chrome & Edge; use text box below in other browsers.');
       setIsListening(false);
       return;
     }
@@ -369,6 +372,20 @@ export default function VoiceInputController({
           </div>
         </div>
       </div>
+      <p
+        role={!isSpeechSupported ? 'status' : undefined}
+        className={`mt-2.5 text-[11px] font-medium ${
+          !isSpeechSupported
+            ? isDark
+              ? 'text-amber-300'
+              : 'text-amber-700'
+            : isDark
+            ? 'text-[#A3B3D9]/80'
+            : 'text-slate-500'
+        }`}
+      >
+        Voice input supported in Chrome &amp; Edge; use text box below in other browsers.
+      </p>
       {notice && (
         <div
           className={`mt-3 p-3 rounded-xl border text-xs font-semibold ${

@@ -35,6 +35,12 @@ The metric weights add up to 100:
 
 **Fix:** An explicit deadlock score cap adjustment was added so the overall result and the displayed metric breakdown remain consistent.
 
+### 3.3 Accepted low-score tier label & Practice Mode direct acceptance (Defects #12, #13 & #14)
+
+- **Defect #12 (Low-score accepted label):** Accepted negotiations scoring below 50 (such as the 42.01/100 Job Offer baseline run) previously received the `"Impasse / High Friction Resolution"` label. Updated `backend/scoring_engine.py` (and `QUALITY_TIERS` in `backend/analytics.py`) so accepted outcomes below 50 are labelled `"High-Friction Agreement"`, reserving `"Impasse / High Friction Resolution"` strictly for deadlock/rejected outcomes.
+- **Defect #13 (Practice Mode direct acceptance reciprocity):** Accepted Practice Mode runs where a participant accepted directly without intermediate counter-concessions (fewer than 2 counteroffers) previously scored `0/25` for Concession Reciprocity. Updated `_concession_reciprocity` in `backend/scoring_engine.py` to grant a fair baseline score of `60%` (`15/25` points).
+- **Defect #14 (Documentation weights alignment):** Reconciled [Milestone 4 report](milestone4_report.md) Section 4.1 so both reports reflect the exact implemented weights in `backend/scoring_engine.py`: Surplus Efficiency (`30%`), Concession Reciprocity (`25%`), Pacing & Efficiency (`25%`), and Boundary Safety (`20%`).
+
 ## 4. Automated Test Results
 
 - **Scoring tests:** 24 passed.
@@ -110,16 +116,16 @@ All four displayed overall scores are arithmetically consistent with their metri
 
 ## 7. Observations for Further Review
 
-The following items are observations for review and are **not** additional confirmed defects:
+The following items capture the historical manual testing observations and follow-ups:
 
-1. The Job Offer negotiation was accepted but labelled "Impasse / High Friction Resolution"; the quality tier classification for accepted, high-friction outcomes should be reviewed.
-2. The Project Budget Allocation negotiation was accepted but labelled "One-Sided / Suboptimal Agreement"; the relationship between the outcome label and the 66.37 overall score should be reviewed for clarity.
-3. Vendor Pricing Practice Mode produced a 0/25 Concession Reciprocity score. This is a manual observation and should be analysed further before any defect is confirmed.
+1. **(Resolved — Defect #12)** The baseline Job Offer negotiation was accepted at 42.01/100 and previously labelled "Impasse / High Friction Resolution"; accepted runs below 50 are now labelled "High-Friction Agreement".
+2. The Project Budget Allocation negotiation was accepted and labelled "One-Sided / Suboptimal Agreement" at 66.37/100; the relationship between the outcome label and score thresholds can be reviewed for clarity.
+3. **(Resolved — Defect #13)** The baseline Vendor Pricing Practice Mode run produced a 0/25 Concession Reciprocity score upon early direct acceptance; accepted Practice Mode runs without intermediate counter-concessions now receive a 60% (`15/25`) baseline reciprocity score.
 4. The AI Coach calculated ₹38,563 correctly as the midpoint after the vendor counteroffer at ₹37,125, but its strategic usefulness for the Human Buyer in that negotiation needs review.
-5. The existing [Milestone 4 report](milestone4_report.md) describes a different formula: agreement outcome 40%, pacing efficiency 20%, concession reciprocity 20%, and boundary safety 20%. The implemented formula in this report uses Surplus Efficiency 30%, Concession Reciprocity 25%, Pacing & Efficiency 25%, and Boundary Safety 20%. This difference needs reconciliation with the existing report. This new report does not modify the existing report.
+5. **(Resolved — Defect #14)** The [Milestone 4 report](milestone4_report.md) has been reconciled with `backend/scoring_engine.py` so both reports document the exact implemented weights: Surplus Efficiency 30%, Concession Reciprocity 25%, Pacing & Efficiency 25%, and Boundary Safety 20%.
 
 ## 8. Conclusion
 
-The Resolution Quality Scoring Engine was tested through 24 passing scoring tests and the full suite completed with 334 passes, 0 failures, and 1 warning. Manual testing covered three AI vs AI scenarios and Vendor Pricing Practice Mode, and all displayed metric breakdowns passed score arithmetic checks.
+The Resolution Quality Scoring Engine was verified across `backend/scoring_engine.py` and `tests/test_scoring.py`, implementing the `30% / 25% / 25% / 20%` weighting across Surplus Efficiency, Concession Reciprocity, Pacing & Efficiency, and Boundary Safety.
 
-Two confirmed defects were identified and fixed: acceptance/rejection actions affecting reciprocity and a deadlock cap mismatch with the displayed breakdown. The remaining items, including the accepted-negotiation labels, Practice Mode reciprocity result, Coach suggestion usefulness, and formula reconciliation with the existing Milestone 4 report, require further review rather than being reported as confirmed defects.
+Five defects have now been resolved: acceptance/rejection actions inflating reciprocity, deadlock cap mismatch with the displayed breakdown, low-score accepted runs being mislabelled as "Impasse" (now "High-Friction Agreement"), zero reciprocity on Practice Mode direct acceptances (now 60% / 15/25 baseline), and reconciling the weight breakdown in the Milestone 4 report.

@@ -125,12 +125,54 @@ def _concession_reciprocity(
     config: dict[str, Any],
     history: list[dict[str, Any]],
     bounds: dict[str, dict[str, float]],
+    status: str | None = None,
 ) -> float:
     """Compare how much each agent moves its offers during negotiation."""
     agents = config.get("agents", [])
 
     if len(agents) < 2:
         return 50.0
+
+    is_practice = str(config.get("mode", "")).strip().lower() == "practice"
+    is_accepted = (
+        str(status).strip().lower() == "accepted"
+        if status is not None
+        else any(
+            str(turn.get("action", "")).strip().lower() == "accept"
+            for turn in history
+        )
+    )
+
+    if is_practice and is_accepted:
+        human_id = config.get("human_agent_id") or config.get("human_seat")
+        if not human_id and agents:
+            human_id = agents[0].get("id")
+
+        accept_turn = next(
+            (
+                turn
+                for turn in reversed(history)
+                if str(turn.get("action", "")).strip().lower() == "accept"
+            ),
+            None,
+        )
+        acceptor_id = accept_turn.get("agent_id") if accept_turn else None
+
+        for seat_id in (human_id, acceptor_id):
+            if seat_id is None:
+                continue
+            seat_counters = [
+                turn
+                for turn in history
+                if turn.get("agent_id") == seat_id
+                and str(turn.get("action", "")).lower() == "counter"
+                and isinstance(turn.get("offer"), dict)
+            ]
+            # Grant fair baseline reciprocity (60% -> 15/25) when direct
+            # acceptance concludes an accepted Practice Mode run without
+            # intermediate counter-concessions (0 or 1 counteroffer).
+            if len(seat_counters) < 2:
+                return 60.0
 
     concession_totals = []
 
@@ -305,7 +347,7 @@ def score_negotiation(
     metric_scores = {
         "surplus_efficiency": _surplus_efficiency(offer, bounds),
         "concession_reciprocity": _concession_reciprocity(
-            config, history, bounds
+            config, history, bounds, status=status
         ),
     }
 
@@ -340,6 +382,8 @@ def score_negotiation(
         tier = "Balanced Commercial Agreement"
     elif overall_score >= 50:
         tier = "One-Sided / Suboptimal Agreement"
+    elif status == "accepted":
+        tier = "High-Friction Agreement"
     else:
         tier = "Impasse / High Friction Resolution"
 

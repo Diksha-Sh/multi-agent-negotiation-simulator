@@ -18,6 +18,7 @@ QUALITY_TIERS = (
     "Exceptional Win-Win Settlement",
     "Balanced Commercial Agreement",
     "One-Sided / Suboptimal Agreement",
+    "High-Friction Agreement",
     "Impasse / High Friction Resolution",
 )
 FINAL_STATUSES = ("accepted", "deadlock", "rejected")

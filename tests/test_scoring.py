@@ -351,3 +351,88 @@ def test_rejected_score_below_40(vendor_config):
     )
 
     assert result["overall_score"] < 40
+
+
+# 23. Accepted deals scoring below 50 must use High-Friction Agreement, never Impasse.
+def test_accepted_low_score_uses_high_friction_agreement_not_impasse(vendor_config):
+    history = [
+        {"agent_id": "buyer", "round": 1, "action": "counter", "offer": {"price": 39100}},
+        {"agent_id": "vendor", "round": 1, "action": "counter", "offer": {"price": 35000}},
+        {"agent_id": "buyer", "round": 1, "action": "counter", "offer": {"price": 39100}},
+        {"agent_id": "vendor", "round": 1, "action": "counter", "offer": {"price": 39100}},
+        {"agent_id": "buyer", "round": 1, "action": "accept", "offer": {"price": 39100}},
+    ]
+
+    result = score_negotiation(vendor_config, history, "accepted")
+
+    assert 40 < result["overall_score"] < 50
+    assert result["tier"] == "High-Friction Agreement"
+    assert "Impasse" not in result["tier"]
+
+
+# 24. Non-accepted outcomes (deadlock/rejected) retain the Impasse tier label.
+@pytest.mark.parametrize("status", ["deadlock", "rejected"])
+def test_non_accepted_below_50_keeps_impasse_label(vendor_config, status):
+    result = score_negotiation(vendor_config, make_history(), status)
+
+    assert result["overall_score"] < 50
+    assert result["tier"] == "Impasse / High Friction Resolution"
+
+
+# 25. Practice Mode direct acceptance with zero human counteroffers gets 15/25 baseline reciprocity.
+def test_practice_mode_direct_acceptance_zero_human_counters(vendor_config):
+    practice_config = {
+        **vendor_config,
+        "mode": "practice",
+        "human_agent_id": "vendor",
+    }
+    history = [
+        {"agent_id": "buyer", "round": 1, "action": "counter", "offer": {"price": 36000}},
+        {"agent_id": "buyer", "round": 2, "action": "counter", "offer": {"price": 37500}},
+        {"agent_id": "vendor", "round": 2, "action": "accept", "offer": {"price": 37500}},
+    ]
+
+    result = score_negotiation(practice_config, history, "accepted")
+
+    assert result["metric_scores"]["concession_reciprocity"] == 60.0
+    assert result["breakdown"]["concession_reciprocity"] == 15.0
+
+
+# 26. Practice Mode early acceptance after one opening offer (zero counter-concessions) gets 15/25.
+def test_practice_mode_direct_acceptance_one_opening_human_offer(vendor_config):
+    practice_config = {
+        **vendor_config,
+        "mode": "practice",
+        "human_agent_id": "buyer",
+    }
+    history = [
+        {"agent_id": "buyer", "round": 1, "action": "counter", "offer": {"price": 36000}},
+        {"agent_id": "vendor", "round": 1, "action": "counter", "offer": {"price": 39000}},
+        {"agent_id": "vendor", "round": 2, "action": "counter", "offer": {"price": 37500}},
+        {"agent_id": "buyer", "round": 2, "action": "accept", "offer": {"price": 37500}},
+    ]
+
+    result = score_negotiation(practice_config, history, "accepted")
+
+    assert result["metric_scores"]["concession_reciprocity"] == 60.0
+    assert result["breakdown"]["concession_reciprocity"] == 15.0
+
+
+# 27. Stubborn Practice Mode human repeating static counteroffers still scores zero reciprocity.
+def test_practice_mode_stubborn_static_human_still_scores_zero(vendor_config):
+    practice_config = {
+        **vendor_config,
+        "mode": "practice",
+        "human_agent_id": "buyer",
+    }
+    history = make_history(
+        buyer_first=40000,
+        buyer_last=40000,
+        vendor_first=35000,
+        vendor_last=37500,
+    ) + [{"agent_id": "buyer", "round": 2, "action": "accept", "offer": {"price": 37500}}]
+
+    result = score_negotiation(practice_config, history, "accepted")
+
+    assert result["metric_scores"]["concession_reciprocity"] == 0.0
+    assert result["breakdown"]["concession_reciprocity"] == 0.0

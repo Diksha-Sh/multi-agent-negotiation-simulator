@@ -154,8 +154,11 @@ stateDiagram-v2
 
 ### 4.1 Post-Interaction Summary Agent (`backend/summary_agent.py`, `POST /api/summary`)
 
-- Resolution quality score (0-100) from four parts: agreement outcome (40), pacing efficiency
-  (20), concession reciprocity (20) and boundary safety (20), with a quality tier.
+- Resolution quality score (0-100) from four weighted parts (`backend/scoring_engine.py`):
+  surplus efficiency (30%), concession reciprocity (25%), pacing efficiency (25%), and boundary
+  safety (20%) (`30 + 25 + 25 + 20 = 100`), capped below 40 for non-accepted outcomes and mapped
+  to a quality tier (`High-Friction Agreement` for accepted runs scoring below 50;
+  `Impasse / High Friction Resolution` reserved for non-accepted runs).
 - Sentiment journey: a sentiment label and score (-1 to 1) for every turn, from action and stance.
 - Personalised recommendations for each agent.
 - Shown in the arena's summary modal, and plotted as the Sentiment Wave on the dashboard.
