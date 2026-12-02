@@ -138,7 +138,7 @@ function AgentCard({ agent, isHuman = false }) {
   );
 }
 
-export default function NegotiationArena({ config, onReset, onResetSession, currentUser, onOpenDashboard, onTerminalOutcome, onSwitchToPractice }) {
+export default function NegotiationArena({ config, onReset, onResetSession, currentUser, onOpenDashboard, onTerminalOutcome }) {
   const { isDark } = useTheme();
   const isPracticeMode = (config?.mode || '').toLowerCase() === 'practice';
   const configuredHumanAgentId = config?.human_agent_id ?? config?.human_seat;
@@ -890,18 +890,6 @@ export default function NegotiationArena({ config, onReset, onResetSession, curr
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            {!isPracticeMode && typeof onSwitchToPractice === 'function' && (
-              <button
-                type="button"
-                onClick={onSwitchToPractice}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs bg-[#1CD4A3]/15 hover:bg-[#1CD4A3] text-[#1CD4A3] hover:text-[#0A102E] border border-[#1CD4A3]/50 transition-all cursor-pointer shrink-0"
-                title="Switch to Human vs AI Mode with Voice Mic"
-              >
-                <Mic className="w-4 h-4" />
-                <span>Play with Voice Mic</span>
-              </button>
-            )}
-
             {(turns.length > 0 || isPracticeMode) && (
               <button
                 type="button"

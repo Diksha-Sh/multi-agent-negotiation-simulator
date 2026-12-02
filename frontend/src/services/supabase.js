@@ -1,8 +1,106 @@
 import { createClient } from '@supabase/supabase-js';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+const API_BASE =
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_BACKEND_URL ||
+  'http://127.0.0.1:8000';
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (value) => UUID_RE.test(String(value || '').trim());
+const REMEMBER_ME_KEY = 'negotiation_remember_me';
+const USER_STORAGE_KEY = 'negotiation_user';
+
+export function getRememberMe() {
+  try {
+    return localStorage.getItem(REMEMBER_ME_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function setSessionPersistence(rememberMe = true) {
+  try {
+    localStorage.setItem(REMEMBER_ME_KEY, rememberMe ? 'true' : 'false');
+    if (rememberMe) {
+      sessionStorage.removeItem(USER_STORAGE_KEY);
+    } else {
+      localStorage.removeItem(USER_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function saveCachedUser(user, rememberMe = getRememberMe()) {
+  try {
+    const serialized = JSON.stringify(user);
+    if (rememberMe) {
+      localStorage.setItem(USER_STORAGE_KEY, serialized);
+      sessionStorage.removeItem(USER_STORAGE_KEY);
+    } else {
+      sessionStorage.setItem(USER_STORAGE_KEY, serialized);
+      localStorage.removeItem(USER_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadCachedUser() {
+  try {
+    const rememberMe = getRememberMe();
+    const raw = rememberMe
+      ? localStorage.getItem(USER_STORAGE_KEY) || sessionStorage.getItem(USER_STORAGE_KEY)
+      : sessionStorage.getItem(USER_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearCachedUser() {
+  try {
+    localStorage.removeItem(USER_STORAGE_KEY);
+    sessionStorage.removeItem(USER_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const authStorage = {
+  getItem(key) {
+    try {
+      if (getRememberMe()) {
+        return localStorage.getItem(key) ?? sessionStorage.getItem(key);
+      }
+      return sessionStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setItem(key, value) {
+    try {
+      if (getRememberMe()) {
+        localStorage.setItem(key, value);
+        sessionStorage.removeItem(key);
+      } else {
+        sessionStorage.setItem(key, value);
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  },
+  removeItem(key) {
+    try {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    } catch {
+      // ignore storage errors
+    }
+  },
+};
 
 /**
  * Checks whether valid Supabase cloud credentials have been configured.
@@ -21,6 +119,7 @@ export const isSupabaseConfigured = () => {
 export const supabase = isSupabaseConfigured()
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
+        storage: authStorage,
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: true,
@@ -46,7 +145,23 @@ async function authApi(path, { method = 'GET', body } = {}) {
 
 // ── Authentication Helpers ──────────────────────────────────────────────────
 
-export async function signUpWithEmail(email, password, fullName = '') {
+function mapSupabaseUser(supaUser, fallbackEmail = '') {
+  if (!supaUser) return null;
+  const email = supaUser.email || fallbackEmail;
+  return {
+    id: supaUser.id,
+    email,
+    name:
+      supaUser.user_metadata?.full_name ||
+      supaUser.user_metadata?.name ||
+      (email ? email.split('@')[0] : 'User'),
+    role: 'Simulation Architect',
+    type: 'supabase',
+  };
+}
+
+export async function signUpWithEmail(email, password, fullName = '', rememberMe = true) {
+  setSessionPersistence(rememberMe);
   if (!isSupabaseConfigured() || !supabase) {
     try {
       const res = await authApi('/api/auth/signup', {
@@ -73,15 +188,7 @@ export async function signUpWithEmail(email, password, fullName = '') {
 
     if (error) throw error;
 
-    const user = data.user
-      ? {
-          id: data.user.id,
-          email: data.user.email,
-          name: data.user.user_metadata?.full_name || data.user.user_metadata?.name || email.split('@')[0],
-          role: 'Simulation Architect',
-          type: 'supabase',
-        }
-      : null;
+    const user = mapSupabaseUser(data.user, email);
 
     return { user, session: data.session, error: null, isMock: false };
   } catch (err) {
@@ -89,7 +196,8 @@ export async function signUpWithEmail(email, password, fullName = '') {
   }
 }
 
-export async function signInWithEmail(email, password) {
+export async function signInWithEmail(email, password, rememberMe = true) {
+  setSessionPersistence(rememberMe);
   if (!isSupabaseConfigured() || !supabase) {
     try {
       const res = await authApi('/api/auth/login', {
@@ -110,13 +218,7 @@ export async function signInWithEmail(email, password) {
 
     if (error) throw error;
 
-    const user = {
-      id: data.user.id,
-      email: data.user.email,
-      name: data.user.user_metadata?.full_name || data.user.user_metadata?.name || email.split('@')[0],
-      role: 'Simulation Architect',
-      type: 'supabase',
-    };
+    const user = mapSupabaseUser(data.user, email);
 
     return { user, session: data.session, error: null, isMock: false };
   } catch (err) {
@@ -124,48 +226,67 @@ export async function signInWithEmail(email, password) {
   }
 }
 
-export async function requestOtpCode(identifier) {
-  try {
-    const res = await authApi('/api/auth/otp/send', {
-      method: 'POST',
-      body: { identifier },
-    });
-    return { sent: true, demoOtp: res.demo_otp, error: null };
-  } catch (err) {
-    return { sent: false, demoOtp: null, error: err.message || 'Could not send OTP' };
-  }
-}
-
-export async function verifyOtpCode(identifier, otp) {
-  try {
-    const res = await authApi('/api/auth/otp/verify', {
-      method: 'POST',
-      body: { identifier, otp },
-    });
-    return { user: res.user, error: null };
-  } catch (err) {
-    return { user: null, error: err.message || 'Invalid or expired OTP' };
-  }
-}
-
-export async function signInWithOAuthProfile({ email, name, role, type }) {
-  try {
-    const res = await authApi('/api/auth/oauth', {
-      method: 'POST',
-      body: { email, name, role, type },
-    });
-    return { user: res.user, error: null };
-  } catch {
+export async function signInWithGoogle(rememberMe = true) {
+  setSessionPersistence(rememberMe);
+  if (!isSupabaseConfigured() || !supabase) {
     return {
-      user: {
-        id: `${type}-${Date.now()}`,
-        email,
-        name,
-        role,
-        type,
-      },
-      error: null,
+      url: null,
+      error: 'Google OAuth requires Supabase Cloud Authentication to be configured.',
     };
+  }
+
+  try {
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin,
+      },
+    });
+    if (error) throw error;
+    return { url: data?.url || null, error: null };
+  } catch (err) {
+    return {
+      url: null,
+      error: err.message || 'Google sign-in failed. Ensure Google provider is enabled in Supabase.',
+    };
+  }
+}
+
+export async function requestPasswordReset(email) {
+  if (!isSupabaseConfigured() || !supabase) {
+    return {
+      sent: false,
+      error: 'Password reset emails require Supabase Cloud Authentication to be configured.',
+    };
+  }
+
+  try {
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: window.location.origin,
+    });
+    if (error) throw error;
+    return { sent: true, error: null };
+  } catch (err) {
+    return { sent: false, error: err.message || 'Could not send password reset email.' };
+  }
+}
+
+export async function updateUserPassword(newPassword) {
+  if (!isSupabaseConfigured() || !supabase) {
+    return {
+      user: null,
+      error: 'Password update requires Supabase Cloud Authentication.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+    if (error) throw error;
+    return { user: mapSupabaseUser(data.user), error: null };
+  } catch (err) {
+    return { user: null, error: err.message || 'Could not update password.' };
   }
 }
 
@@ -268,6 +389,10 @@ export async function saveSimulationRecord({
 
   if (isSupabaseConfigured() && supabase) {
     try {
+      const storedConfig =
+        userId && !isUuid(userId)
+          ? { ...(config || {}), owner_id: userId }
+          : config;
       const dbPayload = {
         scenario_id: scenarioId,
         scenario_title: scenarioTitle,
@@ -275,10 +400,10 @@ export async function saveSimulationRecord({
         winner,
         total_rounds: Number(totalRounds) || 0,
         total_turns: Number(totalTurns) || 0,
-        config,
+        config: storedConfig,
         turns,
       };
-      if (userId) dbPayload.user_id = userId;
+      if (isUuid(userId)) dbPayload.user_id = userId;
 
       const { data, error } = await supabase
         .from('simulations')
@@ -314,10 +439,14 @@ export async function fetchUserSimulations(userId = null) {
         .from('simulations')
         .select('*')
         .order('created_at', { ascending: false });
-      if (userId) query = query.eq('user_id', userId);
+      if (isUuid(userId)) query = query.eq('user_id', userId);
       const { data, error } = await query;
       if (!error && Array.isArray(data)) {
-        return { data, error: null, source: 'supabase' };
+        const filtered =
+          userId && !isUuid(userId)
+            ? data.filter((row) => !row?.config?.owner_id || row.config.owner_id === userId)
+            : data;
+        return { data: filtered, error: null, source: 'supabase' };
       }
     } catch (err) {
       console.warn('Supabase query failed:', err);
@@ -354,7 +483,7 @@ export async function deleteSimulationRecord(simulationId, userId = null) {
   if (isSupabaseConfigured() && supabase) {
     try {
       let query = supabase.from('simulations').delete().eq('id', simulationId);
-      if (userId) query = query.eq('user_id', userId);
+      if (isUuid(userId)) query = query.eq('user_id', userId);
       await query;
     } catch (err) {
       console.warn('Supabase delete error:', err);

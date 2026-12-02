@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import {
   Send,
   CheckCircle2,
@@ -15,6 +15,65 @@ import VoiceInputController from './VoiceInputController';
 
 function cn(...classes) {
   return classes.filter(Boolean).join(' ');
+}
+
+function computeCoachHint(limits, opponentAgent, latestTurn) {
+  if (!Array.isArray(limits) || limits.length === 0) return null;
+  const suggested = {};
+  const parts = [];
+  for (const lim of limits) {
+    const key = lim.item;
+    if (!key) continue;
+    const myType = String(lim.type || 'min').toLowerCase();
+    const myBound = Number(lim.value);
+    const oppLim = (opponentAgent?.limits || []).find((ol) => ol.item === key);
+    const oppBound = oppLim ? Number(oppLim.value) : null;
+    const latestVal = latestTurn?.offer?.[key] !== undefined ? Number(latestTurn.offer[key]) : null;
+
+    let targetVal = myBound;
+    if (oppBound !== null && Number.isFinite(oppBound) && Number.isFinite(myBound)) {
+      const low = Math.min(myBound, oppBound);
+      const high = Math.max(myBound, oppBound);
+      if (latestVal !== null && Number.isFinite(latestVal)) {
+        const clampedLatest = Math.min(high, Math.max(low, latestVal));
+        const midpoint = (myBound + clampedLatest) / 2;
+        targetVal = Number.isInteger(myBound) && Number.isInteger(oppBound)
+          ? Math.round(midpoint)
+          : Number(midpoint.toFixed(1));
+      } else {
+        const anchorRatio = myType === 'min' ? 0.65 : 0.35;
+        const raw = low + (high - low) * anchorRatio;
+        targetVal = Number.isInteger(myBound) && Number.isInteger(oppBound)
+          ? Math.round(raw)
+          : Number(raw.toFixed(1));
+      }
+    }
+    if (key === 'price' && myType === 'min') targetVal = Math.max(targetVal, 35000);
+    if (key === 'price' && myType === 'max') targetVal = Math.min(targetVal, 40000);
+    suggested[key] = targetVal;
+    parts.push(`${key.replace(/_/g, ' ')}: ${targetVal} ${lim.unit || ''}`.trim());
+  }
+  return {
+    suggested,
+    summary: parts.join(' · '),
+  };
+}
+
+function computeInitialOfferValues(limits, opponentAgent, latestTurn) {
+  const opening = latestTurn ? null : computeCoachHint(limits, opponentAgent, null)?.suggested;
+  const values = {};
+  for (const lim of limits) {
+    const itemKey = lim.item;
+    if (!itemKey) continue;
+    if (latestTurn?.offer?.[itemKey] !== undefined) {
+      values[itemKey] = latestTurn.offer[itemKey];
+    } else if (opening?.[itemKey] !== undefined) {
+      values[itemKey] = opening[itemKey];
+    } else {
+      values[itemKey] = lim.value ?? '';
+    }
+  }
+  return values;
 }
 
 export default function HumanInputPanel({
@@ -53,43 +112,26 @@ export default function HumanInputPanel({
   const [stance, setStance] = useState('flexible');
   // Reasoning text
   const [reasoning, setReasoning] = useState('');
-  // Values for each negotiable item
-  const [offerValues, setOfferValues] = useState(() => {
-    const initial = {};
-    for (const lim of limits) {
-      const itemKey = lim.item;
-      if (!itemKey) continue;
-      if (latestTurn?.offer?.[itemKey] !== undefined) {
-        initial[itemKey] = latestTurn.offer[itemKey];
-      } else {
-        initial[itemKey] = lim.value ?? '';
-      }
-    }
-    return initial;
-  });
-
-  useEffect(() => {
-    const next = {};
-    for (const lim of limits) {
-      const itemKey = lim.item;
-      if (!itemKey) continue;
-      next[itemKey] = latestTurn?.offer?.[itemKey] !== undefined
-        ? latestTurn.offer[itemKey]
-        : lim.value ?? '';
-    }
-    // Keep editable form state aligned only when the scenario, seat, or proposal changes.
-    setOfferValues(next);
-  }, [
-    config?.id,
-    config?.scenario_id,
-    humanAgentId,
-    latestTurn?.turn_number,
-    latestTurn?.round,
-    latestTurn?.agent_id,
-    latestTurn?.action,
-    latestTurn?.offer,
-    limits,
+  const resetKey = JSON.stringify([
+    config?.id ?? null,
+    config?.scenario_id ?? null,
+    humanAgentId ?? null,
+    latestTurn?.turn_number ?? null,
+    latestTurn?.round ?? null,
+    latestTurn?.agent_id ?? null,
+    latestTurn?.action ?? null,
+    latestTurn?.offer ?? null,
   ]);
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
+  // Values for each negotiable item
+  const [offerValues, setOfferValues] = useState(() =>
+    computeInitialOfferValues(limits, opponentAgent, latestTurn),
+  );
+
+  if (resetKey !== prevResetKey) {
+    setPrevResetKey(resetKey);
+    setOfferValues(computeInitialOfferValues(limits, opponentAgent, latestTurn));
+  }
 
   // Check if an offer value violates the human's reservation boundary
   const getBoundaryViolation = (item, val) => {
@@ -190,47 +232,10 @@ export default function HumanInputPanel({
   const canAccept = Boolean(latestTurn && latestTurn.action !== 'reject');
 
   // Compute AI Strategy Coach suggested counteroffer inside ZOPA bounds
-  const coachHint = useMemo(() => {
-    if (!Array.isArray(limits) || limits.length === 0) return null;
-    const suggested = {};
-    const parts = [];
-    for (const lim of limits) {
-      const key = lim.item;
-      if (!key) continue;
-      const myType = String(lim.type || 'min').toLowerCase();
-      const myBound = Number(lim.value);
-      const oppLim = (opponentAgent?.limits || []).find((ol) => ol.item === key);
-      const oppBound = oppLim ? Number(oppLim.value) : null;
-      const latestVal = latestTurn?.offer?.[key] !== undefined ? Number(latestTurn.offer[key]) : null;
-
-      let targetVal = myBound;
-      if (oppBound !== null && Number.isFinite(oppBound) && Number.isFinite(myBound)) {
-        const low = Math.min(myBound, oppBound);
-        const high = Math.max(myBound, oppBound);
-        if (latestVal !== null && Number.isFinite(latestVal)) {
-          const clampedLatest = Math.min(high, Math.max(low, latestVal));
-          const midpoint = (myBound + clampedLatest) / 2;
-          targetVal = Number.isInteger(myBound) && Number.isInteger(oppBound)
-            ? Math.round(midpoint)
-            : Number(midpoint.toFixed(1));
-        } else {
-          const anchorRatio = myType === 'min' ? 0.65 : 0.35;
-          const raw = low + (high - low) * anchorRatio;
-          targetVal = Number.isInteger(myBound) && Number.isInteger(oppBound)
-            ? Math.round(raw)
-            : Number(raw.toFixed(1));
-        }
-      }
-      if (key === 'price' && myType === 'min') targetVal = Math.max(targetVal, 35000);
-      if (key === 'price' && myType === 'max') targetVal = Math.min(targetVal, 40000);
-      suggested[key] = targetVal;
-      parts.push(`${key.replace(/_/g, ' ')}: ${targetVal} ${lim.unit || ''}`.trim());
-    }
-    return {
-      suggested,
-      summary: parts.join(' · '),
-    };
-  }, [limits, opponentAgent, latestTurn]);
+  const coachHint = useMemo(
+    () => computeCoachHint(limits, opponentAgent, latestTurn),
+    [limits, opponentAgent, latestTurn],
+  );
 
   const handleApplyCoachHint = () => {
     if (!coachHint) return;

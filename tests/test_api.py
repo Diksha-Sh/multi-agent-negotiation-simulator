@@ -767,3 +767,34 @@ def test_human_endpoint_rejects_history_ai_impersonating_human(monkeypatch):
         },
     )
     assert response.status_code == 422
+
+
+def test_practice_mode_job_offer_continues_past_first_round(monkeypatch):
+    _no_llm(monkeypatch)
+    config = client.post(
+        "/api/config",
+        json={"scenario_id": "job_offer"},
+    ).json()["config"]
+    config["mode"] = "practice"
+    config["human_agent_id"] = "candidate"
+
+    response = client.post(
+        "/api/orchestrator/human-turn",
+        json={
+            "config": config,
+            "history": [],
+            "turn": {
+                "agent_id": "candidate",
+                "action": "counter",
+                "offer": {"salary": 13, "remote_days": 2},
+                "reasoning": "Requesting 13 LPA and 2 remote days.",
+                "stance": "flexible",
+            },
+            "auto_respond": True,
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "waiting_for_human"
+    assert len(body["history"]) == 2
+    assert body["history"][1]["action"] == "counter"

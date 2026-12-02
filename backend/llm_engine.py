@@ -340,7 +340,7 @@ def _acceptable_so_far(state: NegotiationState, agent: dict[str, Any], incoming:
         {item: _opening(agent, item, limit, personality) for item, limit in limits.items() if item not in shared},
         state,
     )
-    allowed = max(progress, 0.5)
+    allowed = progress if state.mode == "practice" else max(progress, 0.5)
     for item, limit in limits.items():
         if item in shared or not _is_number(incoming.get(item)) or not _is_number(openings.get(item)):
             continue
@@ -447,7 +447,10 @@ def recommend_move(state: NegotiationState, agent: dict[str, Any], max_rounds: i
             for i in limits
         )
         module_accepts = bool(module_decision and module_decision.get("action") == "accept")
-        if module_accepts and not _acceptable_so_far(state, agent, incoming, limits, shared, progress):
+        if module_accepts and state.mode == "practice" and len(state.history) < len(state.agents):
+            module_accepts = False
+            notes.append("Practice mode: counter on the opening exchange before accepting.")
+        elif module_accepts and not _acceptable_so_far(state, agent, incoming, limits, shared, progress):
             # The module accepts anything that meets its target; when the goal only restates
             # the hard limit, that would mean taking the worst possible deal on turn 2.
             module_accepts = False
@@ -592,7 +595,18 @@ def build_prompt(state: NegotiationState, agent: dict[str, Any], move: dict[str,
         "",
         "Rules:",
         "- Choose one action: accept (agree to the other side's latest offer), counter (make a new offer) or reject (walk away for good).",
-        "- Only accept an offer that is inside your hard limits. Only reject if the other side's offer breaks your hard limits and you are giving up.",
+        *(
+            [
+                "- You are negotiating with a human in Practice Mode. Read and respond directly to their message and reasoning in context.",
+                "- Do NOT accept an offer merely because it is inside your hard limits, and do NOT accept on the opening exchange; negotiate across multiple rounds toward your goal.",
+                "- Only choose accept when your strategy advisor recommends accept. When your strategy advisor recommends counter, respond with counter and a constructive counteroffer.",
+            ]
+            if state.mode == "practice"
+            else [
+                "- Only accept an offer that is inside your hard limits. Only reject if the other side's offer breaks your hard limits and you are giving up.",
+            ]
+        ),
+        "- Only reject if the other side's offer breaks your hard limits and you are giving up." if state.mode == "practice" else "",
         "- When you counter, offer a value for every item, inside your hard limits, and never go back on an earlier concession.",
         "- stance is one of: firm, flexible, urgent.",
         "- reasoning: 1-3 sentences, first person, in character, explaining your move to the other side. Do not reveal your hard limits.",
@@ -696,8 +710,15 @@ def apply_guardrails(reply: dict[str, Any], state: NegotiationState, agent: dict
     )
 
     if action == "accept":
-        if incoming_ok:
+        if incoming_ok and (state.mode != "practice" or move["action"] == "accept"):
             return {"action": "accept", "offer": dict(incoming), "stance": stance, "reasoning": reasoning}
+        if state.mode == "practice" and move["action"] != "accept" and incoming_ok:
+            return {
+                "action": "counter",
+                "offer": dict(move["offer"]),
+                "stance": move["stance"],
+                "reasoning": _template_reasoning(agent, move, incoming),
+            }
         action = "counter"  # nothing acceptable on the table
 
     # A deadlock resolution is active: the LLM may not do less than the mediator's step.

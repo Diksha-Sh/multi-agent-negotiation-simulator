@@ -1,5 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
-import { onAuthStateChange, signOutUser } from './services/supabase';
+import {
+  onAuthStateChange,
+  signOutUser,
+  loadCachedUser,
+  saveCachedUser,
+  clearCachedUser,
+  getRememberMe,
+} from './services/firebase';
 import SimulationHistoryModal from './components/SimulationHistoryModal';
 import PerformanceDashboard from './components/PerformanceDashboard';
 import {
@@ -288,15 +295,8 @@ function MainApp() {
     return () => clearTimeout(timer);
   }, [showSplash]);
 
-  // 1. Authenticated session safely restored from localStorage / Supabase
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem('negotiation_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  // 1. Authenticated session safely restored from storage / Firebase
+  const [currentUser, setCurrentUser] = useState(() => loadCachedUser());
 
   // 2. Scenario state safely restored from localStorage
   const [selectedScenario, setSelectedScenario] = useState(() => {
@@ -340,28 +340,6 @@ function MainApp() {
   const [terminalOutcome, setTerminalOutcome] = useState(null);
   const [arenaSessionId, setArenaSessionId] = useState(0);
 
-  // Supabase Auth State Synchronization
-  useEffect(() => {
-    const unsubscribe = onAuthStateChange((event, user) => {
-      if (user) {
-        setCurrentUser(user);
-        try {
-          localStorage.setItem('negotiation_user', JSON.stringify(user));
-        } catch {
-          // ignore
-        }
-      } else if (event === 'SIGNED_OUT') {
-        setCurrentUser(null);
-        try {
-          localStorage.removeItem('negotiation_user');
-        } catch {
-          // ignore
-        }
-      }
-    });
-    return () => unsubscribe();
-  }, []);
-
   // 4. Default active screen state: step = 0 (Landing Page) as requested
   const [currentStep, setCurrentStep] = useState(() => {
     try {
@@ -383,6 +361,33 @@ function MainApp() {
     }
     return 0; // Default active screen state: step = 0 (Landing Page)
   });
+
+  // Firebase Auth State Synchronization (including Google OAuth redirect & session persistence)
+  useEffect(() => {
+    const unsubscribe = onAuthStateChange((event, user) => {
+      if (user) {
+        setCurrentUser(user);
+        saveCachedUser(user, getRememberMe());
+        if (event === 'SIGNED_IN') {
+          setCurrentStep((prev) => {
+            if (normalizeStep(prev) === 'login') {
+              try {
+                localStorage.setItem('negotiation_step', '0');
+              } catch {
+                // ignore
+              }
+              return 0;
+            }
+            return prev;
+          });
+        }
+      } else if (event === 'SIGNED_OUT') {
+        setCurrentUser(null);
+        clearCachedUser();
+      }
+    });
+    return () => unsubscribe();
+  }, []);
 
   // Safe unified step setter that updates state and persists safely
   const handleSetStep = (newStep) => {
@@ -437,29 +442,22 @@ function MainApp() {
   };
 
   // Login handler -> reveals the Home page through the Tug-of-War split curtain
-  const handleLogin = (userData) => {
-    try {
-      localStorage.setItem('negotiation_user', JSON.stringify(userData));
-    } catch (err) {
-      console.debug('Failed to cache user session:', err);
-    }
+  const handleLogin = (userData, options = {}) => {
+    const rememberMe = options.rememberMe ?? getRememberMe();
+    saveCachedUser(userData, rememberMe);
     setCurrentUser(userData);
     setShowSplash(true);
     handleSetStep(0);
   };
 
-  // Logout handler with Supabase signout
+  // Logout handler with Firebase signout
   const handleLogout = async () => {
     try {
       await signOutUser();
     } catch {
       // ignore
     }
-    try {
-      localStorage.removeItem('negotiation_user');
-    } catch (err) {
-      console.debug('Failed to clear user session:', err);
-    }
+    clearCachedUser();
     setCurrentUser(null);
     handleSetStep(0); // Reset to Step 0: Home / Landing Page
   };
@@ -505,31 +503,10 @@ function MainApp() {
     handleTerminalOutcome(null);
   }, [handleTerminalOutcome]);
 
-  const handleSwitchToPractice = useCallback(() => {
-    setTerminalOutcome(null);
-    setArenaSessionId((sessionId) => sessionId + 1);
-    setNegotiationConfig((prev) => {
-      const base = prev || selectedScenario || scenarios[0];
-      const firstAgentId = base?.agents?.[0]?.id || 'buyer';
-      const next = {
-        ...base,
-        mode: 'practice',
-        human_agent_id: base.human_agent_id || base.human_seat || firstAgentId,
-        human_seat: base.human_seat || base.human_agent_id || firstAgentId,
-      };
-      try {
-        localStorage.setItem('negotiation_config', JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, [selectedScenario]);
-
   const activeConfig = negotiationConfig || selectedScenario || scenarios[0];
   const activeStep = normalizeStep(currentStep);
 
-  // If in 'login' mode, render LoginPage with full-screen container and onGoHome
+  // If in 'login' mode, render LoginPage
   if (activeStep === 'login') {
     return <LoginPage onLogin={handleLogin} onGoHome={handleGoHome} />;
   }
@@ -639,7 +616,6 @@ function MainApp() {
             currentUser={currentUser}
             onOpenDashboard={() => handleSetStep('dashboard')}
             onTerminalOutcome={handleTerminalOutcome}
-            onSwitchToPractice={handleSwitchToPractice}
           />
         )}
 

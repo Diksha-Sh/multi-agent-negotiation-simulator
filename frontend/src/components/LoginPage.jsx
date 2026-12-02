@@ -3,95 +3,91 @@ import {
   Sun,
   Moon,
   Mail,
-  Phone,
   Lock,
   Eye,
   EyeOff,
-  ShieldCheck,
-  Building2,
-  ChevronDown,
   ArrowRight,
+  ArrowLeft,
   AlertCircle,
   CheckCircle2,
   Home,
   User,
   Database,
+  KeyRound,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import BrandLogo from './BrandLogo';
 import {
   signInWithEmail,
   signUpWithEmail,
-  requestOtpCode,
-  verifyOtpCode,
-  signInWithOAuthProfile,
-  isSupabaseConfigured,
-} from '../services/supabase';
+  signInWithGoogle,
+  requestPasswordReset,
+  getRememberMe,
+  isFirebaseConfigured,
+} from '../services/firebase';
 
 export default function LoginPage({ onLogin, onGoHome }) {
   const { isDark, toggleTheme } = useTheme();
 
-  // Auth screen mode: 'signin' or 'signup'
+  // Auth screen mode: 'signin' | 'signup' | 'forgot'
   const [authType, setAuthType] = useState('signin');
-  // Authentication method: 'email' or 'phone'
-  const [authMode, setAuthMode] = useState('email');
 
   // Form fields
   const [fullName, setFullName] = useState('');
-  const [identifier, setIdentifier] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [otp, setOtp] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [loginWithOtp, setLoginWithOtp] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(() => getRememberMe());
 
   // Status & feedback
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
-  const [otpSentMessage, setOtpSentMessage] = useState('');
-  const [showPartnerDropdown, setShowPartnerDropdown] = useState(false);
 
-  const isCloudConnected = isSupabaseConfigured();
+  const isCloudConnected = isFirebaseConfigured();
 
-  // Send / Resend OTP handler backed by SQLite OTP store
-  const handleSendOtp = async () => {
-    if (!identifier.trim()) {
-      setError(
-        authMode === 'email'
-          ? 'Please enter your email address before requesting an OTP.'
-          : 'Please enter your mobile phone number before requesting an OTP.'
-      );
-      return;
-    }
+  const switchMode = (nextMode) => {
+    setAuthType(nextMode);
     setError('');
-    const { sent, demoOtp, error: otpErr } = await requestOtpCode(identifier.trim());
-    if (!sent) {
-      setError(otpErr || 'Could not dispatch OTP.');
-      return;
-    }
-    setOtpSentMessage(`Verification code generated: ${demoOtp} (auto-filled for quick test)`);
-    setOtp(demoOtp || '');
-    setTimeout(() => setOtpSentMessage(''), 8000);
+    setSuccessMessage('');
   };
 
-  // Main login/signup submission
+  // Main login / signup / reset submission
   const handleSubmit = async (e) => {
     e?.preventDefault();
     setError('');
     setSuccessMessage('');
 
-    const cleanIdentifier = identifier.trim();
+    const cleanEmail = email.trim();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!cleanEmail || !emailRegex.test(cleanEmail)) {
+      setError('Please provide a valid email address.');
+      return;
+    }
 
-    // 1. Sign Up
+    // 1. Forgot Password -> send Firebase reset email
+    if (authType === 'forgot') {
+      setIsSubmitting(true);
+      try {
+        const { sent, error: resetErr } = await requestPasswordReset(cleanEmail);
+        if (!sent || resetErr) {
+          setError(resetErr || 'Could not send password reset email.');
+          return;
+        }
+        setSuccessMessage(
+          `Password reset link sent to ${cleanEmail}. Check your inbox (and spam folder).`
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
+    // 2. Sign Up
     if (authType === 'signup') {
       if (!fullName.trim()) {
         setError('Please enter your full name.');
-        return;
-      }
-      if (!cleanIdentifier || !cleanIdentifier.includes('@')) {
-        setError('Please provide a valid email address.');
         return;
       }
       if (!password || password.length < 6) {
@@ -106,22 +102,21 @@ export default function LoginPage({ onLogin, onGoHome }) {
       setIsSubmitting(true);
       try {
         const { user, error: authError } = await signUpWithEmail(
-          cleanIdentifier,
+          cleanEmail,
           password,
-          fullName.trim()
+          fullName.trim(),
+          rememberMe
         );
 
-        if (authError) {
-          setError(authError);
+        if (authError || !user) {
+          setError(authError || 'Registration failed.');
           return;
         }
 
-        if (user) {
-          setSuccessMessage('Account saved to database! Opening Deal Studio...');
-          setTimeout(() => {
-            onLogin(user);
-          }, 450);
-        }
+        setSuccessMessage('Account created with Firebase! Opening Deal Studio...');
+        setTimeout(() => {
+          onLogin(user, { rememberMe });
+        }, 450);
       } catch (err) {
         setError(err.message || 'Registration failed');
       } finally {
@@ -130,55 +125,15 @@ export default function LoginPage({ onLogin, onGoHome }) {
       return;
     }
 
-    // 2. Sign In Validation
-    if (!cleanIdentifier) {
-      setError(
-        authMode === 'email'
-          ? 'Please enter your email address.'
-          : 'Please enter your 10-digit mobile phone number.'
-      );
-      return;
-    }
-
-    if (authMode === 'email') {
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(cleanIdentifier)) {
-        setError('Please provide a valid email address.');
-        return;
-      }
-    } else {
-      const digitsOnly = cleanIdentifier.replace(/\D/g, '');
-      if (digitsOnly.length < 10) {
-        setError('Please enter a valid 10-digit mobile number.');
-        return;
-      }
-    }
-
-    const usingOtp = authMode === 'phone' || loginWithOtp;
-    if (usingOtp) {
-      if (!otp.trim() || otp.trim().length < 4) {
-        setError('Please enter the 6-digit OTP.');
-        return;
-      }
-    } else if (!password || password.length < 6) {
+    // 3. Sign In
+    if (!password || password.length < 6) {
       setError('Password must contain at least 6 characters.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      if (usingOtp) {
-        const { user, error: otpErr } = await verifyOtpCode(cleanIdentifier, otp.trim());
-        if (otpErr || !user) {
-          setError(otpErr || 'Invalid OTP code.');
-          return;
-        }
-        setSuccessMessage('OTP verified! Entering Deal Studio...');
-        setTimeout(() => onLogin(user), 400);
-        return;
-      }
-
-      const { user, error: authError } = await signInWithEmail(cleanIdentifier, password);
+      const { user, error: authError } = await signInWithEmail(cleanEmail, password, rememberMe);
       if (authError || !user) {
         setError(authError || 'Invalid email or password.');
         return;
@@ -186,7 +141,7 @@ export default function LoginPage({ onLogin, onGoHome }) {
 
       setSuccessMessage('Signed in! Entering Deal Studio...');
       setTimeout(() => {
-        onLogin(user);
+        onLogin(user, { rememberMe });
       }, 400);
     } catch (err) {
       setError(err.message || 'Authentication failed');
@@ -195,31 +150,29 @@ export default function LoginPage({ onLogin, onGoHome }) {
     }
   };
 
-  // Google SSO Handler
+  // Real Google OAuth via Firebase Popup / Redirect
   const handleGoogleLogin = async () => {
+    setError('');
+    setSuccessMessage('');
     setIsSubmitting(true);
-    const { user } = await signInWithOAuthProfile({
-      name: 'Google Enterprise User',
-      email: 'enterprise.user@gmail.com',
-      role: 'Enterprise Architect',
-      type: 'google',
-    });
-    setIsSubmitting(false);
-    onLogin(user);
-  };
-
-  // Partner Portal Handler
-  const handlePartnerLogin = async (partnerName) => {
-    setShowPartnerDropdown(false);
-    setIsSubmitting(true);
-    const { user } = await signInWithOAuthProfile({
-      name: `${partnerName} Operator`,
-      email: `operator@${partnerName.toLowerCase().replace(/[^a-z]/g, '')}.com`,
-      role: `${partnerName} Verified`,
-      type: 'partner',
-    });
-    setIsSubmitting(false);
-    onLogin(user);
+    try {
+      const { user, redirecting, error: oauthErr } = await signInWithGoogle(rememberMe);
+      if (oauthErr) {
+        setError(oauthErr);
+        return;
+      }
+      if (redirecting) return;
+      if (user) {
+        setSuccessMessage('Signed in with Google! Entering Deal Studio...');
+        setTimeout(() => {
+          onLogin(user, { rememberMe });
+        }, 350);
+      }
+    } catch (err) {
+      setError(err.message || 'Could not start Google sign-in.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -257,18 +210,17 @@ export default function LoginPage({ onLogin, onGoHome }) {
         </button>
 
         <div className="flex items-center gap-3">
-          {/* Supabase status badge */}
           <span
             className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border bg-[#1CD4A3]/15 text-[#1CD4A3] border-[#1CD4A3]/40"
           >
             <Database className="w-3.5 h-3.5" />
-            {isCloudConnected ? 'Supabase Cloud Connected' : 'SQLite Database Connected'}
+            {isCloudConnected ? 'Firebase Auth Connected' : 'SQLite Database Connected'}
           </span>
 
           <button
             type="button"
             onClick={onGoHome}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
               isDark ? 'border-slate-800 bg-slate-900/80 text-slate-300 hover:text-white' : 'border-slate-200 bg-white text-slate-700 hover:text-slate-900'
             }`}
           >
@@ -279,7 +231,7 @@ export default function LoginPage({ onLogin, onGoHome }) {
           <button
             type="button"
             onClick={toggleTheme}
-            className={`p-1.5 rounded-lg border transition-colors ${
+            className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
               isDark ? 'border-slate-800 bg-slate-900 text-slate-300' : 'border-slate-200 bg-slate-100 text-slate-700'
             }`}
             title="Toggle Bright/Dark Mode"
@@ -304,97 +256,53 @@ export default function LoginPage({ onLogin, onGoHome }) {
               <BrandLogo className="w-12 h-12" />
             </div>
             <h1 className="text-xl sm:text-2xl font-black tracking-tight mb-1">
-              {authType === 'signup' ? 'Create an account' : 'Sign in to your account'}
+              {authType === 'signup'
+                ? 'Create an account'
+                : authType === 'forgot'
+                ? 'Reset your password'
+                : 'Sign in to your account'}
             </h1>
             <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               {authType === 'signup'
-                ? 'Register with Supabase to save and analyze negotiations'
+                ? 'Register with Firebase to save and analyze negotiations'
+                : authType === 'forgot'
+                ? 'Enter your registered email to receive a password reset link'
                 : 'Access the Autonomous Multi-Agent Negotiation Simulator'}
             </p>
           </div>
 
           {/* Primary Sign In vs Sign Up Tabs */}
-          <div
-            className={`grid grid-cols-2 p-1 rounded-xl mb-5 border ${
-              isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-slate-100 border-slate-200'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setAuthType('signin');
-                setError('');
-                setSuccessMessage('');
-              }}
-              className={`py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                authType === 'signin'
-                  ? 'bg-[#EE2A54] text-white shadow-sm'
-                  : isDark
-                  ? 'text-[#A3B3D9] hover:text-white'
-                  : 'text-[#0E153A]/70 hover:text-[#0E153A]'
-              }`}
-            >
-              <span>Sign In</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthType('signup');
-                setError('');
-                setSuccessMessage('');
-              }}
-              className={`py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                authType === 'signup'
-                  ? 'bg-[#EE2A54] text-white shadow-sm'
-                  : isDark
-                  ? 'text-[#A3B3D9] hover:text-white'
-                  : 'text-[#0E153A]/70 hover:text-[#0E153A]'
-              }`}
-            >
-              <span>Create Account</span>
-            </button>
-          </div>
-
-          {/* Email / Phone Sub-toggle (Only for Sign-In) */}
-          {authType === 'signin' && (
+          {(authType === 'signin' || authType === 'signup') && (
             <div
               className={`grid grid-cols-2 p-1 rounded-xl mb-5 border ${
-                isDark ? 'bg-slate-950/40 border-slate-800/80' : 'bg-slate-50 border-slate-200/80'
+                isDark ? 'bg-slate-950/80 border-slate-800' : 'bg-slate-100 border-slate-200'
               }`}
             >
               <button
                 type="button"
-                onClick={() => {
-                  setAuthMode('email');
-                  setError('');
-                }}
-                className={`py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                  authMode === 'email'
-                    ? 'bg-slate-800 text-white'
+                onClick={() => switchMode('signin')}
+                className={`py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                  authType === 'signin'
+                    ? 'bg-[#EE2A54] text-white shadow-sm'
                     : isDark
-                    ? 'text-slate-400 hover:text-slate-200'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'text-[#A3B3D9] hover:text-white'
+                    : 'text-[#0E153A]/70 hover:text-[#0E153A]'
                 }`}
               >
-                <Mail className="w-3.5 h-3.5" />
-                <span>Email</span>
+                <span>Sign In</span>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setAuthMode('phone');
-                  setError('');
-                }}
-                className={`py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                  authMode === 'phone'
-                    ? 'bg-slate-800 text-white'
+                onClick={() => switchMode('signup')}
+                className={`py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                  authType === 'signup'
+                    ? 'bg-[#EE2A54] text-white shadow-sm'
                     : isDark
-                    ? 'text-slate-400 hover:text-slate-200'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'text-[#A3B3D9] hover:text-white'
+                    : 'text-[#0E153A]/70 hover:text-[#0E153A]'
                 }`}
               >
-                <Phone className="w-3.5 h-3.5" />
-                <span>Phone OTP</span>
+                <span>Create Account</span>
               </button>
             </div>
           )}
@@ -411,13 +319,6 @@ export default function LoginPage({ onLogin, onGoHome }) {
             <div className="p-3 mb-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{successMessage}</span>
-            </div>
-          )}
-
-          {otpSentMessage && (
-            <div className="p-3 mb-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{otpSentMessage}</span>
             </div>
           )}
 
@@ -452,106 +353,35 @@ export default function LoginPage({ onLogin, onGoHome }) {
               </div>
             )}
 
-            {/* Email Identifier Field */}
-            {authType === 'signup' || authMode === 'email' ? (
-              <div>
-                <label className={`block text-xs font-semibold mb-1.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  Email Address
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                    <Mail className="w-4 h-4" />
-                  </div>
-                  <input
-                    type="email"
-                    value={identifier}
-                    onChange={(e) => {
-                      setIdentifier(e.target.value);
-                      setError('');
-                    }}
-                    placeholder="name@organization.com"
-                    required
-                    className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-xs sm:text-sm outline-none transition-all border ${
-                      isDark
-                        ? 'bg-slate-950/90 border-slate-800 text-white placeholder-slate-500 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500'
-                        : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600'
-                    }`}
-                  />
+            {/* Email Field */}
+            <div>
+              <label className={`block text-xs font-semibold mb-1.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                Email Address
+              </label>
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                  <Mail className="w-4 h-4" />
                 </div>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setError('');
+                  }}
+                  placeholder="name@organization.com"
+                  required
+                  className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-xs sm:text-sm outline-none transition-all border ${
+                    isDark
+                      ? 'bg-slate-950/90 border-slate-800 text-white placeholder-slate-500 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500'
+                      : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600'
+                  }`}
+                />
               </div>
-            ) : (
-              <div>
-                <label className={`block text-xs font-semibold mb-1.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  Mobile Phone Number
-                </label>
-                <div className="flex gap-2">
-                  <div
-                    className={`px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold border flex items-center gap-1 shrink-0 ${
-                      isDark ? 'bg-slate-950/90 border-slate-800 text-slate-300' : 'bg-slate-100 border-slate-300 text-slate-700'
-                    }`}
-                  >
-                    <span>+91</span>
-                  </div>
-                  <div className="relative flex-1">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <Phone className="w-4 h-4" />
-                    </div>
-                    <input
-                      type="tel"
-                      value={identifier}
-                      onChange={(e) => {
-                        setIdentifier(e.target.value.replace(/\D/g, ''));
-                        setError('');
-                      }}
-                      placeholder="10-digit mobile number"
-                      maxLength={10}
-                      className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-xs sm:text-sm outline-none transition-all border ${
-                        isDark
-                          ? 'bg-slate-950/90 border-slate-800 text-white placeholder-slate-500 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500'
-                          : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600'
-                      }`}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
+            </div>
 
-            {/* Password vs OTP Mode Input */}
-            {authType === 'signin' && (authMode === 'phone' || loginWithOtp) ? (
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className={`block text-xs font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    One-Time Password (OTP)
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleSendOtp}
-                    className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300 transition-colors cursor-pointer"
-                  >
-                    {otpSentMessage ? 'Resend OTP' : 'Send OTP'}
-                  </button>
-                </div>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                    <ShieldCheck className="w-4 h-4" />
-                  </div>
-                  <input
-                    type="text"
-                    value={otp}
-                    onChange={(e) => {
-                      setOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
-                      setError('');
-                    }}
-                    placeholder="Enter 6-digit OTP"
-                    className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-xs sm:text-sm outline-none transition-all border font-mono tracking-widest ${
-                      isDark
-                        ? 'bg-slate-950/90 border-slate-800 text-white placeholder-slate-500 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500'
-                        : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600'
-                    }`}
-                  />
-                </div>
-              </div>
-            ) : (
+            {/* Password Field */}
+            {authType !== 'forgot' && (
               <div>
                 <label className={`block text-xs font-semibold mb-1.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                   Password
@@ -616,34 +446,12 @@ export default function LoginPage({ onLogin, onGoHome }) {
               </div>
             )}
 
-            {/* OTP checkbox (Sign In only) */}
-            {authType === 'signin' && (
-              <div className="flex items-center gap-2 pt-0.5">
-                <input
-                  type="checkbox"
-                  id="loginWithOtp"
-                  checked={loginWithOtp}
-                  onChange={(e) => {
-                    setLoginWithOtp(e.target.checked);
-                    setError('');
-                  }}
-                  className="w-4 h-4 rounded border-slate-700 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                />
-                <label
-                  htmlFor="loginWithOtp"
-                  className={`text-xs font-medium cursor-pointer ${isDark ? 'text-slate-300' : 'text-slate-700'}`}
-                >
-                  Log in with OTP instead of password
-                </label>
-              </div>
-            )}
-
-            {/* Remember Me */}
+            {/* Forgot Password & Remember Me (Sign In only) */}
             {authType === 'signin' && (
               <div className="flex items-center justify-between text-xs pt-1">
                 <button
                   type="button"
-                  onClick={() => alert('Password reset verification link has been sent to your registered address.')}
+                  onClick={() => switchMode('forgot')}
                   className="text-indigo-500 hover:text-indigo-400 font-semibold cursor-pointer"
                 >
                   Forgot Password?
@@ -667,147 +475,119 @@ export default function LoginPage({ onLogin, onGoHome }) {
               disabled={isSubmitting}
               className="w-full py-3 rounded-xl font-bold text-sm text-white bg-[#EE2A54] hover:bg-[#d62249] transition-all shadow-[0_6px_20px_rgba(238,42,84,0.4)] cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              <span>{authType === 'signup' ? 'Create Free Account' : 'Sign In & Enter Arena'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
-
-          {/* Social login divider */}
-          <div className="relative flex items-center justify-center my-5">
-            <div className={`w-full border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`} />
-            <span
-              className={`absolute px-3 text-[11px] font-bold uppercase tracking-wider ${
-                isDark ? 'bg-slate-900 text-slate-500' : 'bg-white text-slate-400'
-              }`}
-            >
-              OR
-            </span>
-          </div>
-
-          <div className="space-y-2.5">
-            {/* Google OAuth */}
-            <button
-              type="button"
-              onClick={handleGoogleLogin}
-              className={`w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold border transition-all duration-200 cursor-pointer shadow-sm ${
-                isDark
-                  ? 'bg-slate-950/80 hover:bg-slate-900 border-slate-800 text-slate-200'
-                  : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-700'
-              }`}
-            >
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.36 24 12 24Z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15Z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.36 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98Z"
-                />
-              </svg>
-              <span>Continue with Google</span>
+              {authType === 'forgot' ? (
+                <>
+                  <KeyRound className="w-4 h-4" />
+                  <span>{isSubmitting ? 'Sending reset link...' : 'Send Reset Link'}</span>
+                </>
+              ) : (
+                <>
+                  <span>{authType === 'signup' ? 'Create Free Account' : 'Sign In & Enter Arena'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
             </button>
 
-            {/* Partner Portal Dropdown */}
-            <div className="relative">
+            {authType === 'forgot' && (
               <button
                 type="button"
-                onClick={() => setShowPartnerDropdown(!showPartnerDropdown)}
-                className={`w-full flex items-center justify-between py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold border transition-all duration-200 cursor-pointer shadow-sm ${
+                onClick={() => switchMode('signin')}
+                className={`w-full py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  isDark ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Sign In</span>
+              </button>
+            )}
+          </form>
+
+          {/* Google OAuth (Sign In & Sign Up) */}
+          {(authType === 'signin' || authType === 'signup') && (
+            <>
+              <div className="relative flex items-center justify-center my-5">
+                <div className={`w-full border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`} />
+                <span
+                  className={`absolute px-3 text-[11px] font-bold uppercase tracking-wider ${
+                    isDark ? 'bg-slate-900 text-slate-500' : 'bg-white text-slate-400'
+                  }`}
+                >
+                  OR
+                </span>
+              </div>
+
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={handleGoogleLogin}
+                className={`w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold border transition-all duration-200 cursor-pointer shadow-sm disabled:opacity-50 ${
                   isDark
-                    ? 'bg-slate-950/80 hover:bg-slate-900 border-slate-800 text-slate-300'
+                    ? 'bg-slate-950/80 hover:bg-slate-900 border-slate-800 text-slate-200'
                     : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-700'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <Building2 className="w-4 h-4 text-indigo-400" />
-                  <span>Login with Partner Portal</span>
-                </div>
-                <ChevronDown className={`w-4 h-4 transition-transform ${showPartnerDropdown ? 'rotate-180' : ''}`} />
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.36 24 12 24Z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15Z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.36 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98Z"
+                  />
+                </svg>
+                <span>Continue with Google</span>
               </button>
-
-              {showPartnerDropdown && (
-                <div
-                  className={`absolute left-0 right-0 mt-1.5 rounded-xl border p-1.5 shadow-xl z-20 ${
-                    isDark ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-800'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handlePartnerLogin('Infosys Springboard')}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-between ${
-                      isDark ? 'hover:bg-slate-800 hover:text-white' : 'hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    <span>Infosys Springboard Portal</span>
-                    <span className="text-[10px] text-indigo-400 font-mono">Academic SSO</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handlePartnerLogin('Enterprise Okta')}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-between ${
-                      isDark ? 'hover:bg-slate-800 hover:text-white' : 'hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    <span>Enterprise SSO (SAML / Okta)</span>
-                    <span className="text-[10px] text-indigo-400 font-mono">Corp ID</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
+            </>
+          )}
 
           {/* Switch between Sign In and Sign Up */}
-          <div
-            className={`mt-6 pt-5 border-t text-center text-xs flex items-center justify-center gap-2 ${
-              isDark ? 'border-slate-800/80 text-slate-400' : 'border-slate-200 text-slate-600'
-            }`}
-          >
-            {authType === 'signin' ? (
-              <>
-                <span>Don't have an account?</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthType('signup');
-                    setError('');
-                  }}
-                  className="font-bold text-indigo-500 hover:text-indigo-400 transition-colors cursor-pointer"
-                >
-                  Sign up free
-                </button>
-              </>
-            ) : (
-              <>
-                <span>Already registered?</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthType('signin');
-                    setError('');
-                  }}
-                  className="font-bold text-indigo-500 hover:text-indigo-400 transition-colors cursor-pointer"
-                >
-                  Sign in here
-                </button>
-              </>
-            )}
-          </div>
+          {(authType === 'signin' || authType === 'signup') && (
+            <div
+              className={`mt-6 pt-5 border-t text-center text-xs flex items-center justify-center gap-2 ${
+                isDark ? 'border-slate-800/80 text-slate-400' : 'border-slate-200 text-slate-600'
+              }`}
+            >
+              {authType === 'signin' ? (
+                <>
+                  <span>Don&apos;t have an account?</span>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signup')}
+                    className="font-bold text-indigo-500 hover:text-indigo-400 transition-colors cursor-pointer"
+                  >
+                    Sign up free
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span>Already registered?</span>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signin')}
+                    className="font-bold text-indigo-500 hover:text-indigo-400 transition-colors cursor-pointer"
+                  >
+                    Sign in here
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </main>
 
       {/* ── Footer ── */}
       <footer className="w-full max-w-5xl mx-auto text-center z-10 py-3">
-        <p className={`text-[11px] ${isDark ? 'text-slate-500' : 'text-slate-500'}`}>
-          Autonomous Multi-Agent Negotiation Simulator · Supabase & Enterprise Gateway
+        <p className="text-[11px] text-slate-500">
+          Autonomous Multi-Agent Negotiation Simulator · Firebase Authentication
         </p>
       </footer>
     </div>
