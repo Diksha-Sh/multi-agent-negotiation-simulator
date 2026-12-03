@@ -721,6 +721,9 @@ def apply_guardrails(reply: dict[str, Any], state: NegotiationState, agent: dict
         value = raw_offer.get(item)
         value = float(value) if _is_number(value) else float(move["offer"].get(item, limit["value"]))
         value = _clamp(value, limit)
+        if incoming and _is_number(incoming.get(item)) and _within(float(incoming[item]), limit) \
+                and _better_for_me(float(incoming[item]), value, limit["type"]):
+            value = float(incoming[item])
         if previous and _is_number(previous.get(item)) and _better_for_me(value, float(previous[item]), limit["type"]):
             value = float(previous[item])
         offer[item] = _tidy(value, limit)
@@ -731,6 +734,12 @@ def apply_guardrails(reply: dict[str, Any], state: NegotiationState, agent: dict
     if mediator and move["action"] == "counter":
         offer, stance = _enforce_mediator(offer, move, limits), move["stance"]
     offer = _constrain_offer(offer, state)
+    if state.round >= 2 and incoming_ok and limits and all(
+        _better_for_me(float(incoming[i]), float(offer[i]), limits[i]["type"])
+        for i in limits
+        if _is_number(offer.get(i))
+    ):
+        return {"action": "accept", "offer": dict(incoming), "stance": "flexible", "reasoning": reasoning}
     return {"action": "counter", "offer": offer, "stance": stance, "reasoning": reasoning}
 
 
