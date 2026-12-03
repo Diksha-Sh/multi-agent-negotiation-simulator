@@ -113,7 +113,11 @@ export default function LoginPage({ onLogin, onGoHome }) {
           return;
         }
 
-        setSuccessMessage('Account created with Firebase! Opening Deal Studio...');
+        setSuccessMessage(
+          isCloudConnected
+            ? 'Account created with Firebase! Opening Deal Studio...'
+            : 'Account created in SQLite Database! Opening Deal Studio...'
+        );
         setTimeout(() => {
           onLogin(user, { rememberMe });
         }, 450);
@@ -264,7 +268,9 @@ export default function LoginPage({ onLogin, onGoHome }) {
             </h1>
             <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               {authType === 'signup'
-                ? 'Register with Firebase to save and analyze negotiations'
+                ? isCloudConnected
+                  ? 'Register with Firebase to save and analyze negotiations'
+                  : 'Create a local database account to save and analyze negotiations'
                 : authType === 'forgot'
                 ? 'Enter your registered email to receive a password reset link'
                 : 'Access the Autonomous Multi-Agent Negotiation Simulator'}
@@ -587,7 +593,8 @@ export default function LoginPage({ onLogin, onGoHome }) {
       {/* ── Footer ── */}
       <footer className="w-full max-w-5xl mx-auto text-center z-10 py-3">
         <p className="text-[11px] text-slate-500">
-          Autonomous Multi-Agent Negotiation Simulator · Firebase Authentication
+          Autonomous Multi-Agent Negotiation Simulator ·{' '}
+          {isCloudConnected ? 'Firebase Authentication' : 'Local SQLite Authentication'}
         </p>
       </footer>
     </div>

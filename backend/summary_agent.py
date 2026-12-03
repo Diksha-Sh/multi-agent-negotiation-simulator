@@ -12,7 +12,8 @@ from __future__ import annotations
 import math
 from typing import Any, Optional
 
-from backend.scoring_engine import score_negotiation
+from backend.analytics import value_shares
+from backend.scoring_engine import _get_item_bounds, score_negotiation
 from backend.sentiment_agent import (
     analyze_sentiment_trajectory,
     generate_coaching_recommendations,
@@ -21,6 +22,68 @@ from backend.sentiment_agent import (
 
 def _is_num(val: Any) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
+
+def _compute_agent_performance(
+    config: dict[str, Any],
+    history: list[dict[str, Any]],
+    status: str,
+    final_offer: dict[str, Any],
+    recommendations: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Compute per-agent objective satisfaction (0-100) and ZOPA share metrics."""
+    bounds = _get_item_bounds(config)
+    shares = value_shares({"config": config, "history": history, "status": status}) or {}
+    performance: dict[str, dict[str, Any]] = {}
+
+    for agent in config.get("agents", []):
+        agent_id = str(agent.get("id", "agent"))
+        rec = recommendations.get(agent_id, {})
+        item_scores: list[float] = []
+
+        if status == "accepted" and final_offer:
+            for lim in agent.get("limits", []):
+                item = lim.get("item")
+                val = final_offer.get(item)
+                bound = lim.get("value")
+                lim_type = str(lim.get("type", "")).lower()
+                if not item or not _is_num(val) or not _is_num(bound):
+                    continue
+                f_val, f_bound = float(val), float(bound)
+                if (lim_type == "max" and f_val > f_bound) or (lim_type == "min" and f_val < f_bound):
+                    item_scores.append(0.0)
+                    continue
+
+                item_bounds = bounds.get(item, {})
+                lower = item_bounds.get("min", f_bound)
+                upper = item_bounds.get("max", f_bound)
+                span = abs(upper - lower)
+                if span <= 1e-9:
+                    item_scores.append(100.0)
+                elif lim_type == "max":
+                    gain = (upper - f_val) / span
+                    item_scores.append(round(min(100.0, max(40.0, 40.0 + gain * 60.0)), 1))
+                else:
+                    gain = (f_val - lower) / span
+                    item_scores.append(round(min(100.0, max(40.0, 40.0 + gain * 60.0)), 1))
+
+            satisfaction = round(sum(item_scores) / len(item_scores), 1) if item_scores else 75.0
+        else:
+            satisfaction = 20.0 if status == "deadlock" else 10.0
+
+        share = shares.get(agent_id)
+        performance[agent_id] = {
+            "agent_id": agent_id,
+            "name": agent.get("name") or agent_id,
+            "personality": agent.get("personality") or agent.get("default_personality") or "Collaborative",
+            "is_human": bool(rec.get("is_human")),
+            "objective_satisfaction": satisfaction,
+            "zopa_share_pct": round(float(share) * 100, 1) if _is_num(share) else None,
+            "concession_rate": rec.get("concession_rate", 0.0),
+            "boundary_discipline": rec.get("boundary_discipline", 100.0),
+        }
+
+    return performance
 
 
 def _compute_resolution_score(
@@ -79,6 +142,13 @@ def generate_post_interaction_summary(
         resolution_score=resolution_score,
         deadlock_event=deadlock_event,
     )
+    agent_performance = _compute_agent_performance(
+        config=config,
+        history=history,
+        status=status,
+        final_offer=final_offer,
+        recommendations=recommendations,
+    )
 
     return {
         "scenario_title": scenario_title,
@@ -88,6 +158,7 @@ def generate_post_interaction_summary(
         "final_agreement": final_offer if status == "accepted" else None,
         "executive_summary": narrative,
         "resolution_quality": resolution_score,
+        "agent_performance": agent_performance,
         "sentiment_journey": sentiment_timeline,
         "personalized_recommendations": recommendations,
         "deadlock_summary": deadlock_event,

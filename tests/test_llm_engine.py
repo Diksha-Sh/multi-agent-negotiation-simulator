@@ -461,7 +461,7 @@ def test_guardrails_keep_every_item():
 def test_settings_need_a_key_to_enable_llm(monkeypatch):
     monkeypatch.undo()
     monkeypatch.delenv("LLM_ENABLED", raising=False)  # result must not depend on the machine's env
-    for name in ("LLM_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY"):
+    for name in ("LLM_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "LLM_BASE_URL", "LLM_MODEL"):
         monkeypatch.setenv(name, "")
     monkeypatch.setattr(engine_mod, "_load_dotenv", lambda: None)
     assert engine_mod.get_llm_settings()["enabled"] is False
@@ -469,6 +469,19 @@ def test_settings_need_a_key_to_enable_llm(monkeypatch):
     assert engine_mod.get_llm_settings()["enabled"] is True
     monkeypatch.setenv("LLM_ENABLED", "false")
     assert engine_mod.get_llm_settings()["enabled"] is False
+
+
+def test_settings_detect_gemini_ai_studio_key(monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.delenv("LLM_ENABLED", raising=False)
+    for name in ("LLM_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "LLM_BASE_URL", "LLM_MODEL"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setattr(engine_mod, "_load_dotenv", lambda: None)
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaTestGeminiKey123")
+    settings = engine_mod.get_llm_settings()
+    assert settings["enabled"] is True
+    assert settings["base_url"] == engine_mod.GEMINI_BASE_URL
+    assert settings["model"] == engine_mod.GEMINI_MODEL
 
 
 def test_engine_status_never_contains_the_key(monkeypatch, llm_on):

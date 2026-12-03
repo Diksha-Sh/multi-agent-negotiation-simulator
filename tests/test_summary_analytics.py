@@ -75,6 +75,11 @@ def test_generate_post_interaction_summary_accepted():
     assert "vendor" in summary["personalized_recommendations"]
     assert "buyer" in summary["personalized_recommendations"]
     assert summary["personalized_recommendations"]["vendor"]["is_human"] is True
+    assert "buyer" in summary["agent_performance"]
+    assert "vendor" in summary["agent_performance"]
+    assert 40.0 <= summary["agent_performance"]["buyer"]["objective_satisfaction"] <= 100.0
+    assert 40.0 <= summary["agent_performance"]["vendor"]["objective_satisfaction"] <= 100.0
+    assert summary["agent_performance"]["buyer"]["zopa_share_pct"] is not None
 
 
 def test_generate_post_interaction_summary_deadlock():

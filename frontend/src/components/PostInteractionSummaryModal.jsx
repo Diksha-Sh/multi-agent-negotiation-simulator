@@ -9,6 +9,7 @@ import {
   Lightbulb,
   HeartHandshake,
   AlertTriangle,
+  Target,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { getPostInteractionSummary } from '../services/api';
@@ -92,6 +93,7 @@ export default function PostInteractionSummaryModal({
   if (!isOpen) return null;
 
   const quality = summaryData?.resolution_quality;
+  const agentPerformance = summaryData?.agent_performance || {};
   const sentimentJourney = summaryData?.sentiment_journey || [];
   const recommendations = summaryData?.personalized_recommendations || {};
   const isPage = variant === 'page';
@@ -266,6 +268,50 @@ export default function PostInteractionSummaryModal({
                       </span>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {/* Per-Agent Objective Satisfaction & Value Capture */}
+              {Object.keys(agentPerformance).length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
+                    <Target className="w-3.5 h-3.5" />
+                    <span>Per-Agent Objective Satisfaction & Performance</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    {Object.values(agentPerformance).map((perf) => (
+                      <div
+                        key={perf.agent_id}
+                        className={cn(
+                          'p-4 rounded-xl border space-y-2.5',
+                          isDark ? 'border-slate-800 bg-slate-950/50' : 'border-slate-200 bg-slate-50',
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-sm font-bold">{perf.name}</span>
+                            <span className="ml-2 text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 border border-indigo-500/30">
+                              {perf.is_human ? 'Human' : perf.personality}
+                            </span>
+                          </div>
+                          <span className="text-base font-extrabold font-mono text-emerald-400">
+                            {perf.objective_satisfaction}%
+                          </span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-500"
+                            style={{ width: `${Math.max(4, Math.min(100, perf.objective_satisfaction || 0))}%` }}
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 font-mono">
+                          <span>Concession: {perf.concession_rate ?? 0}%</span>
+                          <span>Boundary Safety: {perf.boundary_discipline ?? 100}%</span>
+                          {perf.zopa_share_pct != null && <span>ZOPA Share: {perf.zopa_share_pct}%</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 

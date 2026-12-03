@@ -69,6 +69,8 @@ DEFAULT_ROOM = 0.20
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+GEMINI_MODEL = "gemini-2.5-flash"
 
 
 # ============================================================================
@@ -94,17 +96,27 @@ def _load_dotenv() -> None:
 def get_llm_settings() -> dict[str, Any]:
     """Return the LLM settings. The API key is never logged or returned by the API."""
     _load_dotenv()
-    api_key = (
-        os.getenv("LLM_API_KEY")
-        or os.getenv("GROQ_API_KEY")
-        or os.getenv("OPENAI_API_KEY")
-        or ""
-    ).strip()
+    llm_key = os.getenv("LLM_API_KEY", "").strip()
+    gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+    api_key = llm_key or gemini_key or groq_key or openai_key
+
+    explicit_base = os.getenv("LLM_BASE_URL", "").strip()
+    explicit_model = os.getenv("LLM_MODEL", "").strip()
+    is_gemini = bool(
+        (not llm_key and not groq_key and not openai_key and gemini_key)
+        or api_key.startswith("AIza")
+        or "generativelanguage.googleapis.com" in explicit_base
+    )
+
+    default_base = GEMINI_BASE_URL if is_gemini else DEFAULT_BASE_URL
+    default_model = GEMINI_MODEL if is_gemini else DEFAULT_MODEL
     enabled = os.getenv("LLM_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
     return {
         "api_key": api_key,
-        "base_url": os.getenv("LLM_BASE_URL", DEFAULT_BASE_URL).rstrip("/"),
-        "model": os.getenv("LLM_MODEL", DEFAULT_MODEL),
+        "base_url": (explicit_base or default_base).rstrip("/"),
+        "model": explicit_model or default_model,
         "temperature": float(os.getenv("LLM_TEMPERATURE", "0.4")),
         "timeout": float(os.getenv("LLM_TIMEOUT", "30")),
         "max_tokens": int(os.getenv("LLM_MAX_TOKENS", "1500")),
