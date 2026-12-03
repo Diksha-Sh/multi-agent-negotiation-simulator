@@ -94,6 +94,12 @@ export default function DeadlockBanner({ deadlockEvent = null, status = 'ongoing
   const outcomeKey = deadlockEvent?.resolution_outcome || null;
   const outcomeMeta = outcomeKey ? RESOLUTION_OUTCOME_META[outcomeKey] : null;
   const resolutionAttempt = deadlockEvent?.resolution_attempt || null;
+  const mediatorMessage = deadlockEvent?.message || null;
+  const deadlockDetails = deadlockEvent?.details || null;
+  const compromiseOffer =
+    deadlockEvent?.compromise_offer && typeof deadlockEvent.compromise_offer === 'object'
+      ? Object.entries(deadlockEvent.compromise_offer)
+      : [];
 
   // Visual status classifier:
   // - "resolved": compromise | stance_change | final_round
@@ -158,7 +164,7 @@ export default function DeadlockBanner({ deadlockEvent = null, status = 'ongoing
               </span>
             </div>
             <p className={`text-xs leading-relaxed max-w-xl ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-              {typeMeta.desc}
+              {deadlockDetails || typeMeta.desc}
             </p>
           </div>
         </div>
@@ -174,9 +180,9 @@ export default function DeadlockBanner({ deadlockEvent = null, status = 'ongoing
             </div>
           ) : stateMode === 'pending' ? (
             <div className="flex items-center gap-1.5">
-              <HelpCircle className="w-4 h-4 text-amber-400 animate-spin" />
+              <HelpCircle className="w-4 h-4 text-amber-400" />
               <span className="text-xs font-bold px-3 py-1 rounded-full border bg-amber-500/15 text-amber-400 border-amber-500/30">
-                Resolution Pending
+                Awaiting Next Move
               </span>
             </div>
           ) : (
@@ -196,18 +202,49 @@ export default function DeadlockBanner({ deadlockEvent = null, status = 'ongoing
         </div>
       </div>
 
-      {/* Resolution Attempt Detail Callout (if supplied) */}
-      {resolutionAttempt && (
+      {/* Resolution Attempt & Compromise Proposal Callout */}
+      {(resolutionAttempt || mediatorMessage || compromiseOffer.length > 0) && (
         <div
-          className={`mt-4 pt-3 border-t text-xs flex items-start gap-2 ${
+          className={`mt-4 pt-3 border-t text-xs space-y-2 ${
             isDark ? 'border-slate-800 text-slate-300' : 'border-slate-200 text-slate-700'
           }`}
         >
-          <ArrowRight className="w-3.5 h-3.5 text-indigo-400 mt-0.5 shrink-0" />
-          <div className="leading-snug">
-            <strong className="text-indigo-400 font-semibold mr-1">Resolution Protocol:</strong>
-            <span>{resolutionAttempt}</span>
+          <div className="flex items-start gap-2">
+            <ArrowRight className="w-3.5 h-3.5 text-indigo-400 mt-0.5 shrink-0" />
+            <div className="leading-snug">
+              {resolutionAttempt && (
+                <>
+                  <strong className="text-indigo-400 font-semibold mr-1">Resolution Protocol:</strong>
+                  <span className="mr-2">{resolutionAttempt}</span>
+                </>
+              )}
+              {mediatorMessage && (
+                <span className={isDark ? 'text-slate-200' : 'text-slate-800'}>
+                  — {mediatorMessage}
+                </span>
+              )}
+            </div>
           </div>
+
+          {compromiseOffer.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pl-5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#1CD4A3]">
+                Mediator Compromise Proposal:
+              </span>
+              {compromiseOffer.map(([item, val]) => (
+                <span
+                  key={item}
+                  className={`px-2.5 py-1 rounded-lg border font-mono text-xs font-bold ${
+                    isDark
+                      ? 'bg-slate-950 border-[#1CD4A3]/40 text-[#1CD4A3]'
+                      : 'bg-white border-emerald-300 text-emerald-700'
+                  }`}
+                >
+                  {item.replace(/_/g, ' ')}: {val}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
