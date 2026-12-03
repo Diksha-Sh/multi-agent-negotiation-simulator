@@ -602,6 +602,11 @@ def build_prompt(state: NegotiationState, agent: dict[str, Any], move: dict[str,
             if state.round < 2
             else []
         ),
+        *(
+            ["- As an Aggressive negotiator in the early rounds (before mediation), hold firm at your strategy advisor's counteroffer rather than making premature concessions or accepting early."]
+            if personality == "Aggressive" and not mediator and state.round < 4 and move["action"] == "counter"
+            else []
+        ),
         "- Only reject if the other side's offer breaks your hard limits and you are giving up.",
         "- When you counter, offer a value for every item inside your allowed range, vary your pacing naturally, and never go back on an earlier concession.",
         "- stance is one of: firm, flexible, urgent.",
@@ -706,11 +711,19 @@ def apply_guardrails(reply: dict[str, Any], state: NegotiationState, agent: dict
         for i in incoming_items
     )
 
+    mediator = _mediator(state)
+    hold_aggressive = (
+        _personality(agent) == "Aggressive"
+        and not mediator
+        and state.round < 4
+        and move["action"] == "counter"
+    )
+
     if action == "accept":
         early_round_block = state.round < 2 and move["action"] != "accept"
-        if incoming_ok and not early_round_block:
+        if incoming_ok and not early_round_block and not hold_aggressive:
             return {"action": "accept", "offer": dict(incoming), "stance": stance, "reasoning": reasoning}
-        if incoming_ok and early_round_block:
+        if incoming_ok and (early_round_block or hold_aggressive):
             return {
                 "action": "counter",
                 "offer": dict(move["offer"]),
@@ -720,7 +733,6 @@ def apply_guardrails(reply: dict[str, Any], state: NegotiationState, agent: dict
         action = "counter"  # nothing acceptable on the table
 
     # A deadlock resolution is active: the LLM may not do less than the mediator's step.
-    mediator = _mediator(state)
     if mediator and move["action"] == "accept" and incoming_ok:
         note = "Accepted to resolve the deadlock, as the mediator advised."
         return {"action": "accept", "offer": dict(incoming), "stance": move["stance"],
@@ -740,6 +752,9 @@ def apply_guardrails(reply: dict[str, Any], state: NegotiationState, agent: dict
         value = raw_offer.get(item)
         value = float(value) if _is_number(value) else float(move["offer"].get(item, limit["value"]))
         value = _clamp(value, limit)
+        if incoming and _is_number(incoming.get(item)) and _within(float(incoming[item]), limit) \
+                and _better_for_me(float(incoming[item]), value, limit["type"]):
+            value = float(incoming[item])
         if previous and _is_number(previous.get(item)) and _better_for_me(value, float(previous[item]), limit["type"]):
             value = float(previous[item])
         offer[item] = _tidy(value, limit)
@@ -747,9 +762,17 @@ def apply_guardrails(reply: dict[str, Any], state: NegotiationState, agent: dict
             offer[item] = previous[item]
     if not limits:
         offer = dict(move["offer"])
+    if hold_aggressive and limits:
+        offer, stance = dict(move["offer"]), move["stance"]
     if mediator and move["action"] == "counter":
         offer, stance = _enforce_mediator(offer, move, limits), move["stance"]
     offer = _constrain_offer(offer, state)
+    if state.round >= 2 and incoming_ok and limits and all(
+        _better_for_me(float(incoming[i]), float(offer[i]), limits[i]["type"])
+        for i in limits
+        if _is_number(offer.get(i))
+    ):
+        return {"action": "accept", "offer": dict(incoming), "stance": "flexible", "reasoning": reasoning}
     return {"action": "counter", "offer": offer, "stance": stance, "reasoning": reasoning}
 
 
