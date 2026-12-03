@@ -561,3 +561,44 @@ def test_practice_mode_first_exchange_does_not_accept_via_counteroffer_module(mo
     move = recommend_move(state, config["agents"][1], 10)
     assert move["action"] == "counter"
     assert move["offer"] == {"salary": 12, "remote_days": 2}
+
+
+def test_aggressive_llm_holds_firm_until_mediation_then_resolves(monkeypatch, llm_on):
+    config = build_negotiation_config(
+        "job_offer", {"candidate": "Aggressive", "employer": "Aggressive"}
+    )
+    mock_llm(monkeypatch, [
+        {"action": "counter", "offer": {"salary": 13.5, "remote_days": 2},
+         "reasoning": "Trying to concede early.", "stance": "flexible"}
+    ])
+    orch = NegotiationOrchestrator(config)
+    state = orch.run_loop(make_agent_engine(orch.max_rounds))
+    assert state.status == "accepted"
+    assert state.deadlock_event is not None
+    assert state.deadlock_event["resolution_attempt"] == "suggest_compromise"
+    assert state.deadlock_event["resolution_outcome"] == "compromise"
+
+
+def test_llm_cannot_counter_worse_than_incoming_offer(monkeypatch, llm_on):
+    config = build_negotiation_config("job_offer")
+    state = NegotiationState(
+        scenario_id="job_offer",
+        agents=config["agents"],
+        history=[{
+            "agent_id": "candidate",
+            "round": 1,
+            "action": "counter",
+            "offer": {"salary": 14, "remote_days": 2},
+            "reasoning": "Asking for 14 LPA.",
+            "stance": "flexible",
+        }],
+        round=1,
+    )
+    mock_llm(monkeypatch, [{
+        "action": "counter",
+        "offer": {"salary": 15, "remote_days": 2},
+        "reasoning": "Offering 15 LPA.",
+        "stance": "flexible",
+    }])
+    turn = make_agent_engine(10)(state, config["agents"][1])
+    assert turn["offer"]["salary"] <= 14
