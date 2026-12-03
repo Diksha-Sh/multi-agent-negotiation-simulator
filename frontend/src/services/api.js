@@ -1,7 +1,10 @@
 // All calls from the frontend to the backend API (backend/main.py).
 // Change the address with VITE_API_URL in frontend/.env.local (see .env.example).
 
-export const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+export const API_BASE =
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_BACKEND_URL ||
+  'http://127.0.0.1:8000';
 
 function formatErrorDetail(detail) {
   if (typeof detail === 'string') return detail;

@@ -450,6 +450,7 @@ def recommend_move(state: NegotiationState, agent: dict[str, Any], max_rounds: i
         module_accepts = bool(module_decision and module_decision.get("action") == "accept")
         if module_accepts and (
             state.round < 2
+            or (state.mode == "practice" and len(state.history) < len(state.agents))
             or not _acceptable_so_far(state, agent, incoming, limits, shared, progress)
         ):
             # The module accepts anything that meets its target; when the goal only restates
@@ -603,6 +604,16 @@ def build_prompt(state: NegotiationState, agent: dict[str, Any], move: dict[str,
             else []
         ),
         *(
+            [
+                "- You are negotiating with a human in Practice Mode. Read and respond directly to their message and reasoning in context.",
+                "- Only choose accept when your strategy advisor recommends accept. When your strategy advisor recommends counter, respond with counter and a constructive counteroffer.",
+            ]
+            if state.mode == "practice"
+            else [
+                "- Only accept an offer that is inside your hard limits.",
+            ]
+        ),
+        *(
             ["- As an Aggressive negotiator in the early rounds (before mediation), hold firm at your strategy advisor's counteroffer rather than making premature concessions or accepting early."]
             if personality == "Aggressive" and not mediator and state.round < 4 and move["action"] == "counter"
             else []
@@ -721,9 +732,10 @@ def apply_guardrails(reply: dict[str, Any], state: NegotiationState, agent: dict
 
     if action == "accept":
         early_round_block = state.round < 2 and move["action"] != "accept"
-        if incoming_ok and not early_round_block and not hold_aggressive:
+        practice_block = state.mode == "practice" and move["action"] != "accept"
+        if incoming_ok and not early_round_block and not practice_block and not hold_aggressive:
             return {"action": "accept", "offer": dict(incoming), "stance": stance, "reasoning": reasoning}
-        if incoming_ok and (early_round_block or hold_aggressive):
+        if incoming_ok and (early_round_block or practice_block or hold_aggressive):
             return {
                 "action": "counter",
                 "offer": dict(move["offer"]),

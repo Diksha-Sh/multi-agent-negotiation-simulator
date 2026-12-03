@@ -504,6 +504,39 @@ def test_rate_limit_waits_before_retry(monkeypatch, llm_on):
     assert turn["offer"] == {"price": 36000}
 
 
+def test_practice_mode_blocks_premature_llm_accept_when_strategy_counters(monkeypatch, llm_on):
+    config = build_negotiation_config("job_offer")
+    config["mode"] = "practice"
+    config["human_agent_id"] = "candidate"
+    state = NegotiationState(
+        scenario_id="job_offer",
+        agents=config["agents"],
+        history=[{
+            "agent_id": "candidate",
+            "round": 1,
+            "action": "counter",
+            "offer": {"salary": 14, "remote_days": 3},
+            "reasoning": "Looking for 14 LPA and 3 remote days.",
+            "stance": "flexible",
+        }],
+        round=0,
+        mode="practice",
+        human_agent_id="candidate",
+    )
+    mock_llm(monkeypatch, [{
+        "action": "accept",
+        "offer": {"salary": 14, "remote_days": 3},
+        "reasoning": "I accept your offer.",
+        "stance": "flexible",
+    }])
+
+    turn = make_agent_engine(10)(state, config["agents"][1])
+
+    assert turn["action"] == "counter"
+    assert turn["offer"] == {"salary": 12, "remote_days": 2}
+    assert "accept" not in turn["reasoning"].lower()
+
+
 def test_simulation_blocks_round1_llm_accept_when_strategy_counters(monkeypatch, llm_on):
     config = build_negotiation_config("project_budget_allocation")
     state = NegotiationState(
@@ -539,6 +572,32 @@ def test_vendor_pricing_with_counteroffer_module_spans_multiple_rounds(monkeypat
     assert state.status == "accepted"
     assert state.round >= 2
     assert len(state.history) >= 4
+
+
+def test_practice_mode_first_exchange_does_not_accept_via_counteroffer_module(monkeypatch):
+    from backend.counteroffer import evaluate_offer
+
+    monkeypatch.setattr(engine_mod, "_counteroffer_fn", lambda: evaluate_offer)
+    config = build_negotiation_config("job_offer")
+    state = NegotiationState(
+        scenario_id="job_offer",
+        agents=config["agents"],
+        history=[{
+            "agent_id": "candidate",
+            "round": 1,
+            "action": "counter",
+            "offer": {"salary": 13, "remote_days": 2},
+            "reasoning": "Can we start at 13 LPA?",
+            "stance": "flexible",
+        }],
+        round=0,
+        mode="practice",
+        human_agent_id="candidate",
+    )
+
+    move = recommend_move(state, config["agents"][1], 10)
+    assert move["action"] == "counter"
+    assert move["offer"] == {"salary": 12, "remote_days": 2}
 
 
 def test_aggressive_llm_holds_firm_until_mediation_then_resolves(monkeypatch, llm_on):
