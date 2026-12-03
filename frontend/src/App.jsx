@@ -339,6 +339,7 @@ function MainApp() {
   });
   const [terminalOutcome, setTerminalOutcome] = useState(null);
   const [arenaSessionId, setArenaSessionId] = useState(0);
+  const [pendingArenaLaunch, setPendingArenaLaunch] = useState(false);
 
   // 4. Default active screen state: step = 0 (Landing Page) as requested
   const [currentStep, setCurrentStep] = useState(() => {
@@ -392,6 +393,16 @@ function MainApp() {
   // Safe unified step setter that updates state and persists safely
   const handleSetStep = (newStep) => {
     const normalized = normalizeStep(newStep);
+    if (!currentUser && typeof normalized === 'number' && normalized >= 1) {
+      setPendingArenaLaunch(true);
+      setCurrentStep('login');
+      try {
+        localStorage.setItem('negotiation_step', 'login');
+      } catch {
+        // ignore
+      }
+      return;
+    }
     setCurrentStep(normalized);
     try {
       localStorage.setItem('negotiation_step', String(normalized));
@@ -402,6 +413,7 @@ function MainApp() {
 
   // Requirement 2: Brand Logo / Home navigation resets to step = 0
   const handleGoHome = () => {
+    setPendingArenaLaunch(false);
     handleSetStep(0);
   };
 
@@ -422,6 +434,12 @@ function MainApp() {
     } catch (err) {
       console.debug('Failed to clear negotiation config:', err);
     }
+    if (!currentUser) {
+      setPendingArenaLaunch(true);
+      handleSetStep('login');
+      return;
+    }
+    setPendingArenaLaunch(false);
     handleSetStep(1); // Proceed to Step 1: Select Arena
   };
 
@@ -441,13 +459,20 @@ function MainApp() {
     }
   };
 
-  // Login handler -> reveals the Home page through the Tug-of-War split curtain
+  // Login handler -> goes to Scenario Selection if triggered from Launch Arena, else Home
   const handleLogin = (userData, options = {}) => {
     const rememberMe = options.rememberMe ?? getRememberMe();
     saveCachedUser(userData, rememberMe);
+    const nextStep = pendingArenaLaunch ? 1 : 0;
+    setPendingArenaLaunch(false);
     setCurrentUser(userData);
     setShowSplash(true);
-    handleSetStep(0);
+    setCurrentStep(nextStep);
+    try {
+      localStorage.setItem('negotiation_step', String(nextStep));
+    } catch {
+      // ignore
+    }
   };
 
   // Logout handler with Firebase signout

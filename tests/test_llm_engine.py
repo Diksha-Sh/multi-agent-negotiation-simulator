@@ -537,6 +537,43 @@ def test_practice_mode_blocks_premature_llm_accept_when_strategy_counters(monkey
     assert "accept" not in turn["reasoning"].lower()
 
 
+def test_simulation_blocks_round1_llm_accept_when_strategy_counters(monkeypatch, llm_on):
+    config = build_negotiation_config("project_budget_allocation")
+    state = NegotiationState(
+        scenario_id="project_budget_allocation",
+        agents=config["agents"],
+        history=[{
+            "agent_id": "project_manager",
+            "round": 1,
+            "action": "counter",
+            "offer": {"project_allocation": 68, "total_budget": 100},
+            "reasoning": "Opening proposal.",
+            "stance": "flexible",
+        }],
+        round=0,
+    )
+    mock_llm(monkeypatch, [{
+        "action": "accept",
+        "offer": {"project_allocation": 68, "total_budget": 100},
+        "reasoning": "I accept immediately.",
+        "stance": "flexible",
+    }])
+
+    turn = make_agent_engine(10)(state, config["agents"][1])
+    assert turn["action"] == "counter"
+    assert turn["offer"]["project_allocation"] < 68
+
+
+def test_vendor_pricing_with_counteroffer_module_spans_multiple_rounds(monkeypatch):
+    from backend.counteroffer import evaluate_offer
+
+    monkeypatch.setattr(engine_mod, "_counteroffer_fn", lambda: evaluate_offer)
+    _, state = run("vendor_pricing")
+    assert state.status == "accepted"
+    assert state.round >= 2
+    assert len(state.history) >= 4
+
+
 def test_practice_mode_first_exchange_does_not_accept_via_counteroffer_module(monkeypatch):
     from backend.counteroffer import evaluate_offer
 

@@ -40,6 +40,7 @@ import json
 import logging
 import math
 import os
+import random
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -340,7 +341,7 @@ def _acceptable_so_far(state: NegotiationState, agent: dict[str, Any], incoming:
         {item: _opening(agent, item, limit, personality) for item, limit in limits.items() if item not in shared},
         state,
     )
-    allowed = progress if state.mode == "practice" else max(progress, 0.5)
+    allowed = progress
     for item, limit in limits.items():
         if item in shared or not _is_number(incoming.get(item)) or not _is_number(openings.get(item)):
             continue
@@ -447,10 +448,11 @@ def recommend_move(state: NegotiationState, agent: dict[str, Any], max_rounds: i
             for i in limits
         )
         module_accepts = bool(module_decision and module_decision.get("action") == "accept")
-        if module_accepts and state.mode == "practice" and len(state.history) < len(state.agents):
-            module_accepts = False
-            notes.append("Practice mode: counter on the opening exchange before accepting.")
-        elif module_accepts and not _acceptable_so_far(state, agent, incoming, limits, shared, progress):
+        if module_accepts and (
+            state.round < 2
+            or (state.mode == "practice" and len(state.history) < len(state.agents))
+            or not _acceptable_so_far(state, agent, incoming, limits, shared, progress)
+        ):
             # The module accepts anything that meets its target; when the goal only restates
             # the hard limit, that would mean taking the worst possible deal on turn 2.
             module_accepts = False
@@ -549,7 +551,7 @@ def _template_reasoning(agent: dict[str, Any], move: dict[str, Any], incoming: O
 # ============================================================================
 
 def build_prompt(state: NegotiationState, agent: dict[str, Any], move: dict[str, Any],
-                 max_rounds: int) -> list[dict[str, str]]:
+                 max_rounds: int, tactical_note: str = "") -> list[dict[str, str]]:
     """Chat messages for this agent's turn."""
     agent_id = str(agent.get("id", "agent"))
     personality = _personality(agent)
@@ -595,16 +597,20 @@ def build_prompt(state: NegotiationState, agent: dict[str, Any], move: dict[str,
         "",
         "Rules:",
         "- Choose one action: accept (agree to the other side's latest offer), counter (make a new offer) or reject (walk away for good).",
+        "- Do NOT accept an offer merely because it is inside your hard limits when better terms can still be negotiated, and do NOT accept in the opening round—bargain naturally across multiple rounds.",
+        *(
+            ["- In these early rounds, keep negotiating with a counteroffer unless the strategy advisor recommends accept."]
+            if state.round < 2
+            else []
+        ),
         *(
             [
                 "- You are negotiating with a human in Practice Mode. Read and respond directly to their message and reasoning in context.",
-                "- Do NOT accept an offer merely because it is inside your hard limits, and do NOT accept on the opening exchange; negotiate across multiple rounds toward your goal.",
                 "- Only choose accept when your strategy advisor recommends accept. When your strategy advisor recommends counter, respond with counter and a constructive counteroffer.",
-                "- Only reject if the other side's offer breaks your hard limits and you are giving up.",
             ]
             if state.mode == "practice"
             else [
-                "- Only accept an offer that is inside your hard limits. Only reject if the other side's offer breaks your hard limits and you are giving up.",
+                "- Only accept an offer that is inside your hard limits.",
             ]
         ),
         *(
@@ -612,7 +618,8 @@ def build_prompt(state: NegotiationState, agent: dict[str, Any], move: dict[str,
             if personality == "Aggressive" and not mediator and state.round < 4 and move["action"] == "counter"
             else []
         ),
-        "- When you counter, offer a value for every item, inside your hard limits, and never go back on an earlier concession.",
+        "- Only reject if the other side's offer breaks your hard limits and you are giving up.",
+        "- When you counter, offer a value for every item inside your allowed range, vary your pacing naturally, and never go back on an earlier concession.",
         "- stance is one of: firm, flexible, urgent.",
         "- reasoning: 1-3 sentences, first person, in character, explaining your move to the other side. Do not reveal your hard limits.",
         "Reply with JSON only, in this shape:",
@@ -627,8 +634,9 @@ def build_prompt(state: NegotiationState, agent: dict[str, Any], move: dict[str,
         f"The other side's latest offer: {json.dumps(incoming) if incoming else 'none yet'}",
         f"Your previous offer: {json.dumps(previous) if previous else 'none yet'}",
         *([f"Mediator: {mediator['message']}"] if mediator else []),
-        f"Your strategy advisor recommends: {move['action']} {json.dumps(move['offer'])} (stance: {move['stance']}).",
-        "If you counter, keep each item in this range:",
+        f"Your strategy advisor baseline: {move['action']} {json.dumps(move['offer'])} (stance: {move['stance']}).",
+        *([f"Tactical style for this turn: {tactical_note}"] if tactical_note else []),
+        "If you counter, vary naturally inside this allowed range:",
         *(ranges or ["- (no numeric items)"]),
         "Make your move now.",
     ])
@@ -723,11 +731,11 @@ def apply_guardrails(reply: dict[str, Any], state: NegotiationState, agent: dict
     )
 
     if action == "accept":
-        if incoming_ok and (state.mode != "practice" or move["action"] == "accept") and not hold_aggressive:
+        early_round_block = state.round < 2 and move["action"] != "accept"
+        practice_block = state.mode == "practice" and move["action"] != "accept"
+        if incoming_ok and not early_round_block and not practice_block and not hold_aggressive:
             return {"action": "accept", "offer": dict(incoming), "stance": stance, "reasoning": reasoning}
-        if incoming_ok and (
-            (state.mode == "practice" and move["action"] != "accept") or hold_aggressive
-        ):
+        if incoming_ok and (early_round_block or practice_block or hold_aggressive):
             return {
                 "action": "counter",
                 "offer": dict(move["offer"]),
@@ -816,6 +824,13 @@ def make_agent_engine(max_rounds: Optional[int] = None, use_llm: Optional[bool] 
     """
 
     stats = {"llm_turns": 0, "rule_turns": 0}
+    rng = random.Random()
+    tactical_styles = (
+        "Hold firm and negotiate in small, careful steps.",
+        "Probe for better terms with a slightly bolder counteroffer within your allowed range.",
+        "Make a measured concession while pushing back on unfavorable terms.",
+        "Keep the dialogue dynamic—test the other side's flexibility before settling.",
+    )
 
     def engine(state: NegotiationState, agent: dict[str, Any]) -> Turn:
         rounds = max_rounds or _scenario_max_rounds(state.scenario_id)
@@ -827,10 +842,15 @@ def make_agent_engine(max_rounds: Optional[int] = None, use_llm: Optional[bool] 
         settings = get_llm_settings()
         llm_on = settings["enabled"] if use_llm is None else (use_llm and bool(settings["api_key"]))
         if llm_on:
-            messages = build_prompt(state, agent, move, rounds)
+            tactical_note = rng.choice(tactical_styles)
+            call_settings = {
+                **settings,
+                "temperature": max(float(settings.get("temperature", 0.4)), rng.uniform(0.65, 0.9)),
+            }
+            messages = build_prompt(state, agent, move, rounds, tactical_note=tactical_note)
             for attempt in range(2):
                 try:
-                    reply = parse_llm_reply(_call_llm(messages, settings))
+                    reply = parse_llm_reply(_call_llm(messages, call_settings))
                     final = apply_guardrails(reply, state, agent, move)
                     break
                 except Exception as exc:
