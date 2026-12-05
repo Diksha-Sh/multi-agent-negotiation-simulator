@@ -2,6 +2,13 @@
 
 An interactive full-stack negotiation studio where autonomous AI agents—or a human participant via text or voice in Practice Mode—negotiate multi-issue agreements across structured scenarios with live ZOPA analytics, deadlock detection, and post-negotiation coaching.
 
+## 🌐 Live Deployments
+
+| Service | Platform | Live URL |
+|---|---|---|
+| **Frontend Application** | Vercel | https://negotiation-ai-2.vercel.app/ |
+| **Backend API** | Render | https://negotiation-ai-2.onrender.com/ |
+
 ---
 
 ## Overview & Key Features
